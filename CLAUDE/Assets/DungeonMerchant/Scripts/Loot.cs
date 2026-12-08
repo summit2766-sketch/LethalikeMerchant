@@ -9,8 +9,9 @@ public sealed class Loot : MonoBehaviour
 
     public struct Def
     {
-        public string name; public bool twoHanded, weapon; public float weight;
-        public int[] price;   // 하품 / 보통 / 상급 기준가
+        public string name; public bool twoHanded, weapon, fragile; public float weight;
+        public int maxDurability;   // 0이면 닳지 않는다. 검은 휘두른 횟수, 깨지는 물건은 상태(%)
+        public int[] price;         // 하품 / 보통 / 상급 기준가
         public Vector3 size; public Color color;
     }
 
@@ -18,17 +19,21 @@ public sealed class Loot : MonoBehaviour
     {
         new Def { name = "은반지",        weight = 0.5f, price = new[] { 18, 28, 42 },    size = new Vector3(0.20f, 0.10f, 0.20f), color = new Color(0.85f, 0.85f, 0.90f) },
         new Def { name = "은촛대",        weight = 2f,   price = new[] { 25, 40, 60 },    size = new Vector3(0.18f, 0.45f, 0.18f), color = new Color(0.70f, 0.72f, 0.60f) },
-        new Def { name = "유품 검",       weight = 3f,   price = new[] { 24, 36, 54 },    size = new Vector3(0.09f, 0.09f, 1.00f), color = new Color(0.55f, 0.60f, 0.70f), weapon = true },
+        new Def { name = "유품 검",       weight = 3f,   price = new[] { 24, 36, 54 },    size = new Vector3(0.09f, 0.09f, 1.00f), color = new Color(0.55f, 0.60f, 0.70f), weapon = true, maxDurability = 12 },
         new Def { name = "의식용 흉갑",   weight = 14f,  price = new[] { 70, 100, 150 },  size = new Vector3(0.70f, 0.80f, 0.45f), color = new Color(0.75f, 0.55f, 0.20f), twoHanded = true },
         new Def { name = "봉인된 공물궤", weight = 20f,  price = new[] { 85, 125, 190 },  size = new Vector3(0.90f, 0.60f, 0.60f), color = new Color(0.55f, 0.20f, 0.25f), twoHanded = true },
+        new Def { name = "유리 성배",     weight = 1f,   price = new[] { 55, 85, 130 },   size = new Vector3(0.16f, 0.30f, 0.16f), color = new Color(0.55f, 0.85f, 0.90f), fragile = true, maxDurability = 100 },
+        new Def { name = "금화 주머니",   weight = 1.5f, price = new[] { 30, 45, 65 },    size = new Vector3(0.24f, 0.22f, 0.24f), color = new Color(0.90f, 0.72f, 0.20f) },
+        new Def { name = "도자기 항아리", weight = 9f,   price = new[] { 90, 140, 210 },  size = new Vector3(0.50f, 0.65f, 0.50f), color = new Color(0.80f, 0.50f, 0.35f), twoHanded = true, fragile = true, maxDurability = 100 },
     };
+    public const int Ring = 0, Candle = 1, Sword = 2, Plate = 3, Reliquary = 4, Goblet = 5, Purse = 6, Jar = 7;
 
     public int id, kind, durability, slot;
     public St state;
-    public ulong holder;
+    public ulong holder, lastHolder;
     public Rigidbody body;
     public Vector3 netPos; public Quaternion netRot = Quaternion.identity;
-    private Collider hit; private Renderer skin;
+    private Collider hit; private Renderer skin; private float armed;
 
     public Def Info => Defs[kind];
 
@@ -40,7 +45,7 @@ public sealed class Loot : MonoBehaviour
         go.transform.position = pos;
         go.transform.localScale = Defs[kind].size;
         var l = go.AddComponent<Loot>();
-        l.id = id; l.kind = kind; l.durability = durability; l.netPos = pos;
+        l.id = id; l.kind = kind; l.durability = durability; l.netPos = pos; l.armed = Time.time + 1.2f;
         l.hit = go.GetComponent<Collider>();
         l.skin = go.GetComponent<Renderer>();
         l.skin.sharedMaterial = World.Mat(Defs[kind].color);
@@ -53,8 +58,9 @@ public sealed class Loot : MonoBehaviour
 
     public void Hold(ulong who, int toSlot)
     {
-        state = St.Held; holder = who; slot = toSlot;
+        state = St.Held; holder = lastHolder = who; slot = toSlot;
         body.isKinematic = true; hit.enabled = false;
+        Sfx.Play(Sfx.Pick, transform.position, 0.6f);
     }
 
     public void Release(Vector3 pos, Vector3 velocity)
@@ -63,7 +69,8 @@ public sealed class Loot : MonoBehaviour
         transform.position = pos; netPos = pos;
         hit.enabled = true;
         body.isKinematic = !Net.IsHost;
-        if (Net.IsHost) { body.linearVelocity = velocity; body.angularVelocity = Vector3.zero; }
+        armed = Time.time + 0.15f;
+        if (Net.IsHost) { body.linearVelocity = velocity; body.angularVelocity = velocity.magnitude > 3f ? Random.insideUnitSphere * 6f : Vector3.zero; }
     }
 
     /// 참가자 쪽에서 스냅샷을 적용한다.
@@ -72,6 +79,22 @@ public sealed class Loot : MonoBehaviour
         if (s == St.Held && (state != St.Held || holder != who || slot != toSlot)) Hold(who, toSlot);
         else if (s == St.World && state != St.World) { Release(pos, Vector3.zero); transform.rotation = rot; }
         netPos = pos; netRot = rot;
+    }
+
+    /// 세게 부딪히면 소리가 나고, 깨지는 물건은 값이 깎이다 박살 난다. 던져서 적을 맞히면 움찔한다.
+    private void OnCollisionEnter(Collision c)
+    {
+        if (!Net.IsHost || state != St.World || Time.time < armed) return;
+        float speed = c.relativeVelocity.magnitude;
+        if (speed < 2.5f) return;
+        Sfx.Play(Sfx.Thud, transform.position, Mathf.Clamp01(speed / 10f), 1.4f);
+        if (speed > 5f && c.collider.gameObject.layer == Monster.Layer)
+        {
+            var foe = c.collider.GetComponentInParent<Monster>();
+            Game.I.mercs.TryGetValue(lastHolder, out var thrower);
+            if (foe) foe.Hurt(Info.weight >= 8f ? 2 : 1, thrower);
+        }
+        if (Info.fragile && speed > 3.5f) Game.I.DamageLoot(this, Mathf.RoundToInt((speed - 3.5f) * 14f));
     }
 
     private void LateUpdate()

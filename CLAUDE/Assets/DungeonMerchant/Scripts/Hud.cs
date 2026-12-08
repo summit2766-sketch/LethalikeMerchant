@@ -97,7 +97,7 @@ public sealed class Hud : MonoBehaviour
         }
         if (!string.IsNullOrEmpty(g.menuNotice)) { GUILayout.Space(10); GUILayout.Label("<color=#ffb070>" + g.menuNotice + "</color>", label); }
         GUILayout.FlexibleSpace();
-        GUILayout.Label("WASD 이동 · Shift 달리기 · C 웅크리기 · Space 점프\n1~4 칸 선택 · E 줍기/사용 · Q 내려놓기 · 좌클릭 검", small);
+        GUILayout.Label("WASD 이동 · Shift 달리기 · C 웅크리기 · Space 점프\n1~4 칸 선택 · E 줍기/열기 · Q 내려놓기 · 우클릭 던지기\nF 밀치기 · 좌클릭 검", small);
         GUILayout.EndArea();
     }
 
@@ -114,6 +114,12 @@ public sealed class Hud : MonoBehaviour
         if (!g.InDungeon) return;
         Bar(new Rect(20, H - 54, 220, 14), me.hp / (float)Mathf.Max(1, me.maxHp), new Color(0.80f, 0.20f, 0.20f), "체력 " + me.hp + "/" + me.maxHp);
         Bar(new Rect(20, H - 32, 220, 14), me.stamina, new Color(0.85f, 0.75f, 0.25f), "기력");
+    }
+
+    private static string Wear(Loot.Def d, int durability, string lead)
+    {
+        if (d.maxDurability <= 0) return "";
+        return lead + (d.fragile ? "상태 " + durability + "%" : durability + "/" + d.maxDurability);
     }
 
     private void Bar(Rect r, float fill, Color c, string text)
@@ -136,7 +142,7 @@ public sealed class Hud : MonoBehaviour
             Fill(new Rect(r.x + 3, r.y + 3, size - 6, size - 6), new Color(0.12f, 0.12f, 0.12f, 0.9f));
             string text = i == 0 ? "횃불" : "";
             if (i > 0 && g.loot.TryGetValue(me.slots[i], out var item))
-                text = item.Info.name + (item.Info.weapon ? "\n" + item.durability + "/" + Ledger.SwordDurability : "");
+                text = item.Info.name + Wear(item.Info, item.durability, "\n");
             GUI.Label(new Rect(r.x + 6, r.y + 4, 20, 20), (i + 1).ToString(), small);
             var c = new GUIStyle(small) { alignment = TextAnchor.MiddleCenter };
             GUI.Label(new Rect(r.x + 4, r.y + 14, size - 8, size - 18), text, c);
@@ -152,7 +158,7 @@ public sealed class Hud : MonoBehaviour
         if (me.aimLoot)
         {
             var d = me.aimLoot.Info;
-            prompt = "E  " + d.name + (d.twoHanded ? "  · 두 손" : "") + "  · " + d.weight + "kg";
+            prompt = "E  " + d.name + (d.twoHanded ? "  · 두 손" : "") + "  · " + d.weight + "kg" + (d.fragile ? "  · 깨지기 쉬움" : "") + Wear(d, me.aimLoot.durability, "  ");
         }
         else if (me.aimThing) prompt = me.aimThing.prompt;
         if (prompt != null) Shadowed(new Rect(0, H / 2 + 26, W, 28), prompt, center);
@@ -165,11 +171,13 @@ public sealed class Hud : MonoBehaviour
             foreach (var s in World.Stations) WorldText(cam, s.transform.position + Vector3.up * 2.4f, s.label, 30f, scale);
         else
         {
-            WorldText(cam, World.WagonPos + Vector3.up * 2.6f, "짐마차", 25f, scale);
+            int cargo = 0;
+            foreach (var item in g.loot.Values) if (item.state == Loot.St.World && World.Wagon.Contains(item.transform.position)) cargo++;
+            WorldText(cam, World.WagonPos + Vector3.up * 2.6f, "짐마차 · " + cargo + "점", 25f, scale);
             foreach (var f in g.monsters.Values)
             {
                 string mark = f.state == Monster.S.Investigate ? "?" : f.state >= Monster.S.Chase && f.state != Monster.S.Dead ? "!" : null;
-                if (mark != null && !Physics.Linecast(cam.transform.position, f.Head, 1 << 0)) WorldText(cam, f.Head, mark, 30f, scale);
+                if (mark != null && !Physics.Linecast(cam.transform.position, f.Head, World.SolidMask)) WorldText(cam, f.Head, mark, 30f, scale);
             }
         }
     }
@@ -261,7 +269,7 @@ public sealed class Hud : MonoBehaviour
                 {
                     var s = l.stock[i]; var d = Loot.Defs[s.kind];
                     GUILayout.BeginHorizontal();
-                    string wear = d.weapon ? " (" + s.durability + "/" + Ledger.SwordDurability + ")" : "";
+                    string wear = Wear(d, s.durability, " ");
                     if (s.grade == Ledger.Unappraised)
                     {
                         GUILayout.Label(d.name + wear + "  <color=#aaaaaa>미감정 · 기준가 " + d.price[0] + "~" + d.price[2] + "G</color>", label, GUILayout.Width(360));

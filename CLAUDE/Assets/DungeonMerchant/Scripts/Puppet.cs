@@ -19,9 +19,10 @@ public sealed class Puppet
 
     public readonly Transform root;
     public GameObject torchProp;
+    public bool Stepped;   // 이번 프레임에 발을 디뎠는가. 발소리를 낼 때 쓴다
     private readonly Transform hips, head, armL, armR, legL, legR;
     private readonly Style s;
-    private float phase, lie, raise;
+    private float phase, lie, raise; private int lastBeat;
 
     private static GameObject Part(Transform parent, Vector3 local, Vector3 size, Color color)
     {
@@ -108,6 +109,8 @@ public sealed class Puppet
         // 다리가 짧을수록 종종걸음을 친다.
         phase += dt * Mathf.PI * 2f * Mathf.Lerp(1.7f, 3.6f, run) * (1.5f / Mathf.Max(0.9f, h)) * move;
         float sin = Mathf.Sin(phase), stamp = Mathf.Abs(sin);
+        int beat = Mathf.FloorToInt(phase / Mathf.PI);
+        Stepped = beat != lastBeat && move > 0.3f && !dead; lastBeat = beat;
 
         lie = Mathf.MoveTowards(lie, dead ? 1f : 0f, dt * 3.5f);
         raise = Mathf.MoveTowards(raise, windup ? 1f : 0f, dt * (windup ? 5f : 9f));

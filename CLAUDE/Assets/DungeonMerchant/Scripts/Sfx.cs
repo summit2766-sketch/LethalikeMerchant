@@ -1,0 +1,115 @@
+using System;
+using UnityEngine;
+
+/// 소리 파일 없이 코드로 합성한 효과음. 나중에 실제 녹음으로 바꿀 때는 아래 Clip 줄만 갈아 끼우면 된다.
+public sealed class Sfx : MonoBehaviour
+{
+    public static AudioClip Step, Thud, Growl, Screech, Chomp, DoorCreak, Bash, Boom, Beep, Pick, Shatter, Hurt, Coin, Whoosh, Drip, Mutter;
+    private static AudioClip drone, heart;
+    public static float Danger;   // 0~1. 쫓기고 있으면 심장 소리가 커진다.
+
+    private const int Rate = 44100;
+    private static readonly System.Random rng = new System.Random(7);
+    private AudioSource droneSource, heartSource;
+    private float dripTimer = 5f; private int lastGold = -1;
+
+    private static float Noise() { return (float)(rng.NextDouble() * 2 - 1); }
+    private static float Saw(float phase) { return 2f * (phase - Mathf.Floor(phase + 0.5f)); }
+
+    /// make(t, u): t는 초, u는 0~1 진행도. 반환값이 파형이다.
+    private static AudioClip Clip(string name, float seconds, Func<float, float, float> make, float lowpass = 1f)
+    {
+        int n = (int)(seconds * Rate); var data = new float[n]; float held = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)Rate;
+            held += (make(t, i / (float)n) - held) * lowpass;
+            data[i] = Mathf.Clamp(held, -1f, 1f);
+        }
+        var clip = AudioClip.Create(name, n, 1, Rate, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+
+    private static void Build()
+    {
+        if (Step) return;
+        const float TAU = Mathf.PI * 2f;
+        Step = Clip("step", 0.10f, (t, u) => Noise() * Mathf.Exp(-t * 45f), 0.12f);
+        Thud = Clip("thud", 0.30f, (t, u) => (Mathf.Sin(TAU * 70f * t) + Noise() * 0.5f) * Mathf.Exp(-t * 14f), 0.2f);
+        Growl = Clip("growl", 0.8f, (t, u) => Saw(t * (72f + 10f * Mathf.Sin(t * 9f))) * (0.6f + 0.4f * Mathf.Sin(TAU * 19f * t)) * Mathf.Sin(Mathf.PI * u), 0.18f);
+        Mutter = Clip("mutter", 0.5f, (t, u) => Saw(t * (150f + 40f * Mathf.Sin(t * 23f))) * (0.5f + 0.5f * Mathf.Sin(TAU * 11f * t)) * Mathf.Sin(Mathf.PI * u) * 0.6f, 0.15f);
+        float sweep = 0f;
+        Screech = Clip("screech", 0.65f, (t, u) => { sweep += Mathf.Lerp(950f, 380f, u) / Rate; return (Saw(sweep) * 0.7f + Noise() * 0.3f) * (0.6f + 0.4f * Mathf.Sin(TAU * 31f * t)) * Mathf.Sin(Mathf.PI * Mathf.Sqrt(u)); }, 0.5f);
+        Chomp = Clip("chomp", 0.22f, (t, u) => (Noise() * 0.7f + Mathf.Sin(TAU * 110f * t)) * (Mathf.Exp(-t * 60f) + Mathf.Exp(-Mathf.Abs(t - 0.11f) * 70f)), 0.35f);
+        DoorCreak = Clip("door", 0.40f, (t, u) => Mathf.Sign(Mathf.Sin(TAU * Mathf.Lerp(190f, 120f, u) * t)) * (0.5f + 0.5f * Mathf.Sin(TAU * 27f * t)) * 0.35f * (1f - u) + Noise() * Mathf.Exp(-Mathf.Abs(t - 0.34f) * 80f), 0.2f);
+        Bash = Clip("bash", 0.25f, (t, u) => (Noise() + Mathf.Sin(TAU * 95f * t)) * Mathf.Exp(-t * 22f), 0.25f);
+        Boom = Clip("boom", 1.4f, (t, u) => (Noise() + Mathf.Sin(TAU * 45f * t) * 1.5f) * Mathf.Exp(-t * 4.5f), 0.10f);
+        Beep = Clip("beep", 0.16f, (t, u) => Mathf.Sin(TAU * 1850f * t) * (u < 0.4f || u > 0.6f ? 0.6f : 0f));
+        Pick = Clip("pick", 0.09f, (t, u) => Mathf.Sin(TAU * Mathf.Lerp(900f, 1400f, u) * t) * (1f - u) * 0.5f);
+        float last = 0f;
+        Shatter = Clip("shatter", 0.45f, (t, u) => { float n = Noise(); float hi = n - last; last = n; return (hi * 0.6f + Mathf.Sin(TAU * (2600f + 900f * Mathf.Sin(t * 140f)) * t) * 0.3f) * Mathf.Exp(-t * 9f); });
+        Hurt = Clip("hurt", 0.22f, (t, u) => (Noise() * 0.5f + Mathf.Sin(TAU * Mathf.Lerp(210f, 90f, u) * t)) * (1f - u), 0.3f);
+        Coin = Clip("coin", 0.35f, (t, u) => (Mathf.Sin(TAU * 2200f * t) + Mathf.Sin(TAU * 3310f * t) * 0.6f) * Mathf.Exp(-t * 12f) * 0.4f);
+        Whoosh = Clip("whoosh", 0.22f, (t, u) => Noise() * Mathf.Sin(Mathf.PI * u), 0.08f);
+        Drip = Clip("drip", 0.16f, (t, u) => Mathf.Sin(TAU * Mathf.Lerp(1300f, 700f, u) * t) * Mathf.Exp(-t * 30f) * 0.5f);
+        float brown = 0f;
+        drone = Clip("drone", 6f, (t, u) => { brown = Mathf.Clamp(brown + Noise() * 0.02f, -1f, 1f); float edge = Mathf.Min(1f, Mathf.Min(u, 1f - u) * 12f); return (brown * 0.8f + Mathf.Sin(TAU * 55f * t) * 0.25f * (0.6f + 0.4f * Mathf.Sin(t * 1.3f))) * edge; }, 0.05f);
+        heart = Clip("heart", 0.8f, (t, u) => Mathf.Sin(TAU * 58f * t) * (Mathf.Exp(-t * 28f) + 0.7f * Mathf.Exp(-Mathf.Abs(t - 0.24f) * 28f) * (t > 0.2f ? 1f : 0f)), 0.3f);
+    }
+
+    public static void Play(AudioClip clip, Vector3 at, float volume = 1f, float pitch = 1f, float range = 24f)
+    {
+        if (!clip) return;
+        var go = new GameObject("소리");
+        go.transform.position = at;
+        var a = go.AddComponent<AudioSource>();
+        a.clip = clip; a.volume = volume; a.pitch = pitch * UnityEngine.Random.Range(0.94f, 1.06f);
+        a.spatialBlend = 1f; a.rolloffMode = AudioRolloffMode.Linear; a.minDistance = 1.5f; a.maxDistance = range; a.dopplerLevel = 0f;
+        a.Play();
+        Destroy(go, clip.length / Mathf.Max(0.2f, pitch) + 0.2f);
+    }
+
+    private AudioSource Loop(AudioClip clip)
+    {
+        var a = gameObject.AddComponent<AudioSource>();
+        a.clip = clip; a.loop = true; a.volume = 0f; a.spatialBlend = 0f;
+        a.Play();
+        return a;
+    }
+
+    private void Awake()
+    {
+        Build();
+        droneSource = Loop(drone);
+        heartSource = Loop(heart);
+    }
+
+    private void Update()
+    {
+        var g = Game.I;
+        bool dungeon = g && g.local && g.InDungeon;
+        float dt = Time.deltaTime;
+        droneSource.volume = Mathf.MoveTowards(droneSource.volume, dungeon ? 0.30f : 0f, dt * 0.4f);
+        heartSource.volume = Mathf.MoveTowards(heartSource.volume, dungeon ? Danger * 0.9f : 0f, dt * 1.5f);
+        heartSource.pitch = 1f + Danger * 0.7f;
+        Danger = Mathf.MoveTowards(Danger, 0f, dt * 0.35f);
+        if (dungeon)
+        {
+            dripTimer -= dt;
+            if (dripTimer <= 0f)
+            {
+                // 어디선가 들리는 물방울과 웅얼거림. 실제 적의 소리와 헷갈리게 가끔만 낸다.
+                dripTimer = UnityEngine.Random.Range(3f, 9f);
+                var at = g.local.transform.position + Quaternion.Euler(0, UnityEngine.Random.Range(0f, 360f), 0) * Vector3.forward * UnityEngine.Random.Range(5f, 12f);
+                Play(UnityEngine.Random.value < 0.85f ? Drip : Mutter, at, 0.5f, UnityEngine.Random.Range(0.8f, 1.2f));
+            }
+        }
+        if (g && g.phase != Phase.Menu)
+        {
+            if (lastGold >= 0 && g.ledger.gold > lastGold && g.local) Play(Coin, g.local.transform.position + Vector3.up, 0.8f);
+            lastGold = g.ledger.gold;
+        }
+        else lastGold = -1;
+    }
+}

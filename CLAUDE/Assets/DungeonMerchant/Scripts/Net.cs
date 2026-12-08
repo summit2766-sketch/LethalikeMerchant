@@ -31,7 +31,7 @@ public static class Net
         nm = root.AddComponent<NetworkManager>();
         nm.NetworkConfig = new NetworkConfig
         {
-            NetworkTransport = transport, ProtocolVersion = 1, EnableSceneManagement = false,
+            NetworkTransport = transport, ProtocolVersion = 2, EnableSceneManagement = false,
             ConnectionApproval = true, TickRate = 30, ForceSamePrefabs = false
         };
         bool host = mode == NetMode.Host;
@@ -123,7 +123,7 @@ public static class Net
 public struct Req
 {
     public const byte Hire = 1, Quest = 2, Depart = 3, Appraise = 4, List = 5, Tribute = 6, Bankrupt = 7,
-        Pickup = 8, Drop = 9, Swing = 10, Lever = 11;
+        Pickup = 8, Drop = 9, Swing = 10, Lever = 11, Door = 12, Chest = 13, Shove = 14;
     public byte type; public int a; public Vector3 p, v;
 
     public Req(byte type, int a = 0, Vector3 p = default, Vector3 v = default) { this.type = type; this.a = a; this.p = p; this.v = v; }

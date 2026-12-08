@@ -1,58 +1,83 @@
 using UnityEngine;
 using UnityEngine.AI;
 
-/// 임시 적. 순찰하다가 보거나 들으면 쫓아온다. 호스트만 판단하고 참가자는 위치를 따라 그린다.
+/// 임시 적 세 종류. 호스트만 판단하고 참가자는 위치와 상태를 받아 그린다.
+/// 고블린: 순찰하거나 구석에서 자다가 빛·소리에 깨어 달려든다. 오크: 느리지만 한 방에 날려 보낸다.
+/// 미믹: 보물상자인 척하다가 열려는 손을 문다.
 public sealed class Monster : MonoBehaviour
 {
-    public const int Layer = 10;
-    public enum S : byte { Patrol, Investigate, Chase, Windup, Recover, Dead }
+    public const int Layer = 10, Goblin = 0, Orc = 1, Mimic = 2;
+    public enum S : byte { Sleep, Patrol, Investigate, Chase, Windup, Recover, Dead }
 
     public struct Kind
     {
-        public string name; public int hp, damage; public float patrolSpeed, chaseSpeed, windup, recover, height, width;
-        public Color color;
+        public string name; public int hp, damage;
+        public float patrolSpeed, chaseSpeed, windup, recover, height, width;
+        public float bash;    // 닫힌 문을 부수는 데 걸리는 시간
+        public float shove;   // 밀치기에 밀려나는 거리. 0이면 버틴다
+        public float punch;   // 때렸을 때 사람이 날아가는 세기
+        public float voice;   // 목소리 높낮이
     }
 
     public static readonly Kind[] Kinds =
     {
-        new Kind { name = "고블린", hp = 3, damage = 2, patrolSpeed = 1.8f, chaseSpeed = 4.6f, windup = 0.45f, recover = 1.2f, height = 1.25f, width = 0.6f, color = new Color(0.35f, 0.55f, 0.25f) },
-        new Kind { name = "오크",   hp = 8, damage = 5, patrolSpeed = 1.4f, chaseSpeed = 3.9f, windup = 0.90f, recover = 2.0f, height = 2.30f, width = 1.0f, color = new Color(0.50f, 0.25f, 0.22f) },
+        new Kind { name = "고블린", hp = 3, damage = 2, patrolSpeed = 1.8f, chaseSpeed = 4.6f, windup = 0.45f, recover = 1.2f, height = 1.25f, width = 0.6f, bash = 2.5f, shove = 1.3f, punch = 5f,  voice = 1.5f },
+        new Kind { name = "오크",   hp = 8, damage = 5, patrolSpeed = 1.4f, chaseSpeed = 3.9f, windup = 0.90f, recover = 2.0f, height = 2.30f, width = 1.0f, bash = 0.9f, shove = 0f,   punch = 11f, voice = 0.6f },
+        new Kind { name = "미믹",   hp = 6, damage = 3, patrolSpeed = 2.0f, chaseSpeed = 4.3f, windup = 0.35f, recover = 1.0f, height = 0.65f, width = 0.9f, bash = 4.0f, shove = 1.0f, punch = 4f,  voice = 0.9f },
     };
 
     // 감지 거리. 횃불을 들면 멀리서 보이고, 불을 끄고 웅크리면 코앞까지 버틴다.
-    public const float SeeTorch = 16f, SeeDark = 7f, SeeCrouched = 3.5f, SeeChasing = 22f, ViewHalfAngle = 55f;
+    public const float SeeTorch = 14f, SeeDark = 6f, SeeCrouched = 3f, SeeChasing = 20f, ViewHalfAngle = 55f;
     public const float HearWalk = 5f, HearSprint = 11f, GiveUpSeconds = 4f, AttackRange = 1.7f, HitRange = 2.3f;
+    // 잠든 고블린이 깨는 거리
+    public const float WakeTorch = 6.5f, WakeWalk = 3f, WakeSprint = 8f;
 
-    public int id, type, hp; public S state;
+    public static bool Frozen;   // 자동 점검용: 켜면 모든 적이 생각을 멈춘다
+    public int id, type, hp; public S state; public bool bashing;
     public Vector3 netPos; public float netYaw;
-    private NavMeshAgent agent; private Collider hit; private Puppet puppet; private Vector3 lastPos; private float pace;
-    private Merc target; private Vector3 clue; private float timer, lost, flinch;
+    private NavMeshAgent agent; private Collider hit; private Puppet puppet; private Chest.Model box; private Interactable use;
+    private Merc target; private Vector3 clue, lastPos;
+    private float timer, lost, flinch, bash, bashBeat, pace, hop, voiceTimer = 3f; private S shown;
 
     public Kind Info => Kinds[type];
     public Vector3 Head => transform.position + Vector3.up * (Info.height + 0.35f);
+    public bool IsAwake => state != S.Sleep && state != S.Dead;
+    private bool Hunting => state == S.Chase || state == S.Windup || state == S.Recover;
 
-    public static Monster Create(int id, int type, Vector3 pos)
+    public static Monster Create(int id, int type, Vector3 pos, float yaw, bool asleep)
     {
         var k = Kinds[type];
         var go = new GameObject(k.name + " " + id);
-        if (NavMesh.SamplePosition(pos, out var nav, 4f, NavMesh.AllAreas)) pos = nav.position;
-        go.transform.position = pos;
+        if (Net.IsHost && NavMesh.SamplePosition(pos, out var nav, 2f, NavMesh.AllAreas)) pos = nav.position;
+        go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0, yaw, 0));
         var m = go.AddComponent<Monster>();
-        m.id = id; m.type = type; m.hp = k.hp; m.netPos = pos; m.lastPos = pos;
-        // 보이는 몸은 인형이고, 검에 맞는 판정만 보이지 않는 캡슐이 맡는다.
-        var cap = new GameObject("판정");
-        cap.layer = Layer;
-        cap.transform.SetParent(go.transform, false);
-        var shape = cap.AddComponent<CapsuleCollider>();
-        shape.center = Vector3.up * k.height / 2; shape.height = k.height; shape.radius = k.width / 2;
-        m.hit = shape;
-        m.puppet = new Puppet(go.transform, type == 0 ? Puppet.Goblin : Puppet.Orc);
+        m.id = id; m.type = type; m.hp = k.hp; m.netPos = pos; m.netYaw = yaw; m.lastPos = pos;
+        m.state = m.shown = asleep ? S.Sleep : S.Patrol;
+        if (type == Mimic)
+        {
+            m.box = Chest.Build(go.transform, pos, yaw, true);
+            m.box.body.layer = Layer;
+            m.hit = m.box.body.GetComponent<Collider>();
+            m.use = m.box.body.AddComponent<Interactable>();
+            m.use.kind = Interactable.ChestKind; m.use.id = 1000 + id; m.use.prompt = "E  상자 열기";
+        }
+        else
+        {
+            // 보이는 몸은 인형이고, 검에 맞는 판정만 보이지 않는 캡슐이 맡는다.
+            var cap = new GameObject("판정");
+            cap.layer = Layer;
+            cap.transform.SetParent(go.transform, false);
+            var shape = cap.AddComponent<CapsuleCollider>();
+            shape.center = Vector3.up * k.height / 2; shape.height = k.height; shape.radius = k.width / 2;
+            m.hit = shape;
+            m.puppet = new Puppet(go.transform, type == Goblin ? Puppet.Goblin : Puppet.Orc);
+        }
         if (Net.IsHost)
         {
             m.agent = go.AddComponent<NavMeshAgent>();
-            m.agent.radius = k.width * 0.45f; m.agent.height = k.height; m.agent.angularSpeed = 540f; m.agent.acceleration = 30f;
+            m.agent.radius = 0.3f; m.agent.height = Mathf.Min(2f, k.height); m.agent.angularSpeed = 540f; m.agent.acceleration = 30f;
             m.agent.stoppingDistance = 0.3f;
-            m.NextPatrol();
+            if (asleep) m.agent.isStopped = true; else m.NextPatrol();
         }
         return m;
     }
@@ -63,16 +88,31 @@ public sealed class Monster : MonoBehaviour
         agent.SetDestination(World.PatrolPoints[Random.Range(0, World.PatrolPoints.Count)]);
     }
 
-    private bool CanSee(Merc m, out float dist)
+    private bool Sees(Merc m, float range, bool anyAngle, out float dist)
     {
         var eye = transform.position + Vector3.up * Info.height * 0.9f;
         var to = m.Chest - eye; dist = to.magnitude;
-        bool hunting = state >= S.Chase;
-        float range = hunting ? SeeChasing : m.torchLit ? SeeTorch : m.crouch ? SeeCrouched : SeeDark;
         if (dist > range) return false;
         to.y = 0f;
-        if (!hunting && Vector3.Angle(transform.forward, to) > ViewHalfAngle) return false;
-        return !Physics.Linecast(eye, m.Chest, 1 << 0, QueryTriggerInteraction.Ignore);
+        if (!anyAngle && Vector3.Angle(transform.forward, to) > ViewHalfAngle) return false;
+        return !Physics.Linecast(eye, m.Chest, World.SolidMask, QueryTriggerInteraction.Ignore);
+    }
+
+    private void Wake(Merc by)
+    {
+        if (state != S.Sleep) return;
+        state = S.Chase; target = by; lost = 0f;
+        clue = by ? by.transform.position : transform.position;
+    }
+
+    /// 상자인 줄 알고 연 손을 문다.
+    public void Poke(Merc by)
+    {
+        if (type != Mimic || state != S.Sleep) return;
+        var away = by.transform.position - transform.position; away.y = 0f;
+        Game.I.DamageMerc(by, 2, away.normalized * 6f + Vector3.up * 3f);
+        Wake(by);
+        state = S.Recover; timer = 0.7f;
     }
 
     public void Hurt(int damage, Merc by)
@@ -81,61 +121,154 @@ public sealed class Monster : MonoBehaviour
         hp -= damage; flinch = 0.35f;
         if (hp <= 0)
         {
-            state = S.Dead; hit.enabled = false;
+            state = S.Dead; hit.enabled = false; bashing = false;
             if (agent) agent.enabled = false;
             return;
         }
-        if (by && state < S.Chase) { target = by; clue = by.transform.position; state = S.Chase; lost = 0f; }
+        if (state == S.Sleep) Wake(by);
+        else if (by && !Hunting) { target = by; clue = by.transform.position; state = S.Chase; lost = 0f; }
+    }
+
+    /// 밀치기. 가벼운 놈은 밀려나 잠깐 허우적대고, 오크는 버틴다.
+    public void Knock(Vector3 dir, Merc by)
+    {
+        if (state == S.Dead) return;
+        if (state == S.Sleep) Wake(by);
+        if (Info.shove <= 0f) { flinch = 0.15f; return; }
+        dir.y = 0f;
+        if (agent && agent.isOnNavMesh) agent.Move(dir.normalized * Info.shove);
+        flinch = 0.9f;
+        if (state == S.Windup) state = S.Recover;
     }
 
     private void Update()
     {
-        if (Net.IsHost) { if (state != S.Dead) Think(); netPos = transform.position; netYaw = transform.eulerAngles.y; }
+        float dt = Time.deltaTime;
+        if (Net.IsHost) { if (state != S.Dead) Think(dt); netPos = transform.position; netYaw = transform.eulerAngles.y; }
         else
         {
-            float k = 1f - Mathf.Exp(-14f * Time.deltaTime);
+            float k = 1f - Mathf.Exp(-14f * dt);
             transform.SetPositionAndRotation(Vector3.Lerp(transform.position, netPos, k), Quaternion.Euler(0, Mathf.LerpAngle(transform.eulerAngles.y, netYaw, k), 0));
             hit.enabled = state != S.Dead;
         }
-        // 상태를 몸으로 보여 준다: 공격 직전에 무기 든 팔을 치켜들고, 죽으면 눕는다.
         var step = transform.position - lastPos; step.y = 0f; lastPos = transform.position;
-        if (Time.deltaTime > 0f) pace = Mathf.Lerp(pace, step.magnitude / Time.deltaTime, 1f - Mathf.Exp(-10f * Time.deltaTime));
-        puppet.Animate(pace, Time.deltaTime, false, state == S.Windup, state == S.Dead);
+        if (dt > 0f) pace = Mathf.Lerp(pace, step.magnitude / dt, 1f - Mathf.Exp(-10f * dt));
+        var info = Info; var pos = transform.position;
+
+        if (type == Mimic) AnimateMimic(dt);
+        else
+        {
+            // 상태를 몸으로 보여 준다: 자는 동안 웅크리고, 공격 직전에 무기 든 팔을 치켜들고, 죽으면 눕는다.
+            puppet.Animate(pace, dt, state == S.Sleep, state == S.Windup, state == S.Dead);
+            if (puppet.Stepped) Sfx.Play(Sfx.Step, pos, type == Orc ? 1f : 0.55f, type == Orc ? 0.6f : 1.3f, type == Orc ? 26f : 18f);
+        }
+
+        if (shown != state)
+        {
+            if (shown == S.Sleep && state != S.Dead) Sfx.Play(type == Mimic ? Sfx.Chomp : Sfx.Screech, pos, 1f, info.voice, 32f);
+            else if (state == S.Chase && (shown == S.Patrol || shown == S.Investigate)) Sfx.Play(Sfx.Growl, pos, 1f, info.voice, 28f);
+            else if (state == S.Windup) Sfx.Play(type == Mimic ? Sfx.Chomp : Sfx.Whoosh, pos, 0.9f, info.voice);
+            else if (state == S.Dead) Sfx.Play(Sfx.Thud, pos, 1f, info.voice);
+            shown = state;
+        }
+        if (bashing)
+        {
+            bashBeat -= dt;
+            if (bashBeat <= 0f) { bashBeat = 0.45f; Sfx.Play(Sfx.Bash, pos + transform.forward, 1f, info.voice + 0.3f, 28f); }
+        }
+        voiceTimer -= dt;
+        if (voiceTimer <= 0f && type != Mimic && state != S.Dead)
+        {
+            // 자는 놈은 낮게 코를 골고, 도는 놈은 가끔 웅얼거린다. 귀 기울이면 미리 알 수 있다.
+            if (state == S.Sleep) { voiceTimer = 3.2f; Sfx.Play(Sfx.Mutter, pos, 0.35f, 0.55f, 9f); }
+            else { voiceTimer = Random.Range(5f, 11f); if (!Hunting) Sfx.Play(Sfx.Mutter, pos, 0.6f, info.voice, 16f); }
+        }
+        if (use) use.kind = state == S.Sleep ? Interactable.ChestKind : -1;
+
+        var me = Game.I.local;
+        if (me && me.alive && Hunting)
+        {
+            float near = Vector3.Distance(me.transform.position, pos);
+            if (near < 16f) Sfx.Danger = Mathf.Max(Sfx.Danger, 1f - near / 22f);
+        }
     }
 
-    private void Think()
+    private void AnimateMimic(float dt)
     {
-        if (!agent || !agent.isOnNavMesh) return;
-        float dt = Time.deltaTime;
-        if (flinch > 0f) { flinch -= dt; agent.isStopped = true; return; }
+        float lid;
+        if (state == S.Dead) lid = 100f;
+        else if (state == S.Sleep) lid = Mathf.Max(0f, Mathf.Sin(Time.time * 0.9f + id * 2.1f) - 0.93f) * 90f;   // 아주 가끔 숨을 쉰다
+        else if (state == S.Windup) lid = 80f;
+        else lid = Mathf.Abs(Mathf.Sin(Time.time * 13f)) * 45f;
+        box.lid.localRotation = Quaternion.Slerp(box.lid.localRotation, Quaternion.Euler(-lid, 0, 0), 18f * dt);
+        bool moving = pace > 0.4f && IsAwake;
+        float before = Mathf.Sin(hop);
+        if (moving) hop += dt * 10f; else hop = 0f;
+        float height = moving ? Mathf.Abs(Mathf.Sin(hop)) * 0.3f : 0f;
+        if (moving && before * Mathf.Sin(hop) < 0f) Sfx.Play(Sfx.Thud, transform.position, 0.7f, 1.6f, 18f);
+        box.root.transform.localPosition = Vector3.up * height;
+        box.root.transform.localRotation = Quaternion.Euler(state == S.Dead ? -25f : moving ? 12f : 0f, 0, state == S.Dead ? 20f : 0f);
+    }
+
+    private void Think(float dt)
+    {
+        if (Frozen || !agent || !agent.isOnNavMesh) return;
+        var k = Info;
+        if (flinch > 0f) { flinch -= dt; agent.isStopped = true; bashing = false; return; }
+
+        if (state == S.Sleep)
+        {
+            agent.isStopped = true;
+            if (type == Mimic) return;
+            foreach (var m in Game.I.mercs.Values)
+            {
+                if (!m.alive) continue;
+                float d = Vector3.Distance(m.transform.position, transform.position);
+                bool loud = (m.noise == 2 && d < WakeSprint) || (m.noise == 1 && d < WakeWalk);
+                if (loud || (m.torchLit && Sees(m, WakeTorch, true, out _))) { Wake(m); break; }
+            }
+            return;
+        }
 
         Merc seen = null; float seenDist = float.MaxValue;
         foreach (var m in Game.I.mercs.Values)
         {
             if (!m.alive) continue;
-            if (CanSee(m, out float d) && d < seenDist) { seen = m; seenDist = d; }
+            float range = Hunting ? SeeChasing : m.torchLit ? SeeTorch : m.crouch ? SeeCrouched : SeeDark;
+            if (Sees(m, range, Hunting, out float d) && d < seenDist) { seen = m; seenDist = d; }
         }
         if (seen)
         {
             target = seen; clue = seen.transform.position; lost = 0f;
-            if (state < S.Chase) state = S.Chase;
+            if (!Hunting) state = S.Chase;
         }
         else if (state == S.Chase)
         {
             lost += dt;
             if (lost > GiveUpSeconds || !target || !target.alive) { state = S.Investigate; timer = 3f; }
         }
-        if (state < S.Chase)
+        if (!Hunting)
             foreach (var m in Game.I.mercs.Values)
             {
                 float r = !m.alive ? 0f : m.noise == 2 ? HearSprint : m.noise == 1 ? HearWalk : 0f;
                 if (r > 0f && Vector3.Distance(m.transform.position, transform.position) < r) { clue = m.transform.position; state = S.Investigate; timer = 3f; }
             }
 
-        var k = Info;
+        // 닫힌 문 앞에서는 멈춰서 두드린다. 쫓는 중이면 부수는 소리가 난다.
+        bashing = false;
+        var door = state == S.Windup || state == S.Recover ? null : Door.Blocking(transform.position, transform.forward);
+        if (door)
+        {
+            agent.isStopped = true; bashing = Hunting; bash += dt;
+            if (bash >= (Hunting ? k.bash : 1.0f)) { door.Set(true, transform.position); bash = 0f; }
+            return;
+        }
+        bash = 0f;
+
         switch (state)
         {
             case S.Patrol:
+                if (type == Mimic) { state = S.Sleep; agent.isStopped = true; break; }   // 그 자리에 다시 상자인 척 앉는다
                 agent.isStopped = false; agent.speed = k.patrolSpeed;
                 if (!agent.pathPending && agent.remainingDistance < 0.8f) NextPatrol();
                 break;
@@ -146,7 +279,7 @@ public sealed class Monster : MonoBehaviour
                 {
                     transform.Rotate(0, 90f * dt, 0);
                     timer -= dt;
-                    if (timer <= 0f) { state = S.Patrol; NextPatrol(); }
+                    if (timer <= 0f) { state = S.Patrol; if (type != Mimic) NextPatrol(); }
                 }
                 break;
             case S.Chase:
@@ -161,8 +294,11 @@ public sealed class Monster : MonoBehaviour
                 if (timer > 0f) break;
                 // 예고 동작 동안 물러나거나 엄폐물 뒤로 가면 빗나간다.
                 if (target && target.alive && Vector3.Distance(transform.position, target.transform.position) < HitRange &&
-                    !Physics.Linecast(transform.position + Vector3.up * k.height * 0.8f, target.Chest, 1 << 0))
-                    Game.I.DamageMerc(target, k.damage);
+                    !Physics.Linecast(transform.position + Vector3.up * k.height * 0.8f, target.Chest, World.SolidMask))
+                {
+                    var away = target.transform.position - transform.position; away.y = 0f;
+                    Game.I.DamageMerc(target, k.damage, away.normalized * k.punch + Vector3.up * (2f + k.punch * 0.35f));
+                }
                 state = S.Recover; timer = k.recover;
                 break;
             case S.Recover:

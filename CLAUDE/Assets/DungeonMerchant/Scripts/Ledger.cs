@@ -12,7 +12,7 @@ public sealed class Ledger
     public const int SwordDurability = 12;
 
     public struct Tier { public string name, note; public int cost, hp; public float speed, sprintSeconds; }
-    public struct Quest { public string name, note; public int loot, goblins, orcs; public float bigChance; }
+    public struct Quest { public string name, note; public int rooms, loot, chests, goblins, sleepers, orcs, mimics, mines, pits; public float bigChance; }
     public struct Stock { public byte kind, durability, grade; public short price; public float saleTimer; }
 
     // 조정용 숫자는 모두 이 표에 모아 둔다.
@@ -24,8 +24,10 @@ public sealed class Ledger
     };
     public static readonly Quest[] Quests =
     {
-        new Quest { name = "굴 외곽 회수",   note = "고블린 2 · 장물 7점",          loot = 7,  goblins = 2, orcs = 0, bigChance = 0.25f },
-        new Quest { name = "깊은 굴 회수",   note = "고블린 2, 오크 2 · 장물 12점", loot = 12, goblins = 2, orcs = 2, bigChance = 0.45f },
+        new Quest { name = "굴 외곽 회수", note = "방 6칸 · 고블린 몇 마리 · 함정 적음",
+            rooms = 6, loot = 7,  chests = 2, goblins = 1, sleepers = 1, orcs = 0, mimics = 0, mines = 1, pits = 1, bigChance = 0.25f },
+        new Quest { name = "깊은 굴 회수", note = "방 9칸 · 오크가 돈다 · 함정 많음 · 상자가 수상하다",
+            rooms = 9, loot = 10, chests = 4, goblins = 2, sleepers = 2, orcs = 1, mimics = 1, mines = 3, pits = 2, bigChance = 0.45f },
     };
     public static readonly string[] GradeNames = { "하품", "보통", "상급" };
     private static readonly int[] GradeChance = { 35, 45, 20 };
@@ -85,7 +87,7 @@ public sealed class Ledger
         var s = stock[i];
         int roll = rng.Next(100), grade = roll < GradeChance[0] ? 0 : roll < GradeChance[0] + GradeChance[1] ? 1 : 2;
         var def = Loot.Defs[s.kind];
-        double wear = def.weapon ? s.durability / (double)SwordDurability : 1.0;
+        double wear = def.maxDurability > 0 ? s.durability / (double)def.maxDurability : 1.0;
         double swing = 1.0 - PriceSwing + rng.NextDouble() * PriceSwing * 2;
         s.grade = (byte)grade;
         s.price = (short)Math.Max(1, (int)Math.Round(def.price[grade] * wear * swing));

@@ -2,18 +2,19 @@ using Unity.Netcode;
 using UnityEngine;
 
 /// 플레이어가 조종하는 몸. 마을에서는 상인, 던전에서는 고용한 용병이다.
-/// 자기 몸의 이동은 각자 계산하고, 체력과 소지품은 호스트가 정한다.
+/// 자기 몸의 이동은 각자 계산하고, 체력·소지품·밀려남은 호스트가 정한다.
 public sealed class Merc : MonoBehaviour
 {
-    public const int Layer = 8, Slots = 4;
+    public const int Layer = 8, CorpseLayer = 12, Slots = 4;
     public const float WalkSpeed = 3.2f, SprintSpeed = 5.2f, CrouchSpeed = 1.6f, StandHeight = 1.8f, CrouchHeight = 1.1f;
-    public const float Reach = 2.6f, AdaptSeconds = 2.7f;
+    public const float Reach = 2.6f, AdaptSeconds = 2.7f, ShoveCooldown = 1.0f;
 
     public ulong id; public bool isLocal;
     // 호스트가 정하는 값
     public int hp = 10, maxHp = 10; public bool alive = true;
     public readonly int[] slots = { -1, -1, -1, -1 };   // 0번은 횃불 자리라 쓰지 않는다
     public int twoHanded = -1;
+    public byte pushSerial; public Vector3 push;
     // 각자 정하는 값
     public int selected; public bool crouch, torchLit; public byte noise;
     public float yaw, pitch, stamina = 1f, swing, hurtFlash;
@@ -21,9 +22,10 @@ public sealed class Merc : MonoBehaviour
 
     public Camera cam;
     public Loot aimLoot; public Interactable aimThing;
-    private CharacterController cc; private Light torch, nightEye; private GameObject torchProp; private Puppet puppet;
-    private float bobPhase, bobAmount, pace, landDip, torchSeed; private bool wasGrounded = true; private Vector3 handBob;
-    private float fall, sinceSprint, adapt; private bool exhausted; private Vector3 lastPos;
+    private CharacterController cc; private Light torch, nightEye; private GameObject torchProp, corpse; private Puppet puppet;
+    private float fall, launch, sinceSprint, adapt, bobPhase, bobAmount, pace, landDip, torchSeed, shake, shoveWait, pushTime = -9f, deadTime;
+    private bool exhausted, wasGrounded = true; private int lastBeat;
+    private Vector3 lastPos, handBob, knock;
 
     public Vector3 Chest => transform.position + Vector3.up * (crouch ? 0.7f : 1.3f);
 
@@ -43,17 +45,18 @@ public sealed class Merc : MonoBehaviour
             eye.transform.SetParent(go.transform, false);
             eye.transform.localPosition = Vector3.up * (StandHeight - 0.18f);
             m.cam = eye.AddComponent<Camera>();
-            m.cam.nearClipPlane = 0.05f; m.cam.farClipPlane = 200f; m.cam.fieldOfView = 70f; m.cam.clearFlags = CameraClearFlags.SolidColor;
+            m.cam.nearClipPlane = 0.05f; m.cam.farClipPlane = 200f; m.cam.fieldOfView = 72f; m.cam.clearFlags = CameraClearFlags.SolidColor;
             eye.AddComponent<AudioListener>();
-            m.torch = NewLight(eye.transform, new Vector3(-0.2f, 0f, 0.1f), flame, 15f, 1.7f, true);
+            m.torch = NewLight(eye.transform, new Vector3(-0.2f, 0f, 0.1f), flame, 11f, 1.7f, true);
             m.torchProp = World.Box(eye.transform, "횃불", eye.transform.TransformPoint(-0.32f, -0.22f, 0.5f), new Vector3(0.06f, 0.3f, 0.06f), flame, false);
+            m.torchProp.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;   // 제 그림자가 화면을 가리지 않게
             // 횃불을 넣었을 때 가까운 윤곽만 겨우 보이게 하는 약한 빛. 멀수록 어둡다.
-            m.nightEye = NewLight(eye.transform, Vector3.zero, new Color(0.55f, 0.65f, 0.85f), 8f, 0f, false);
+            m.nightEye = NewLight(eye.transform, Vector3.zero, new Color(0.55f, 0.65f, 0.85f), 7f, 0f, false);
         }
         else
         {
             m.puppet = new Puppet(go.transform, Puppet.Human);
-            m.torch = NewLight(go.transform, new Vector3(-0.4f, 1.5f, 0.5f), flame, 15f, 1.7f, true);
+            m.torch = NewLight(go.transform, new Vector3(-0.4f, 1.5f, 0.5f), flame, 11f, 1.7f, true);
         }
         return m;
     }
@@ -73,17 +76,19 @@ public sealed class Merc : MonoBehaviour
     public void Teleport(Vector3 pos)
     {
         if (cc) cc.enabled = false;
-        transform.position = pos; netPos = pos; lastPos = pos; fall = 0f;
-        if (cc) cc.enabled = true;
+        transform.position = pos; netPos = pos; lastPos = pos; fall = 0f; launch = 0f; knock = Vector3.zero;
+        if (cc) cc.enabled = alive;
         stamina = 1f; exhausted = false; selected = 0;
     }
 
     /// 호스트가 정한 값을 반영한다. 호스트 자신과 참가자 모두 같은 길로 들어온다.
     public void SetAuthoritative(int newHp, int newMax, bool newAlive, int s1, int s2, int s3, int two)
     {
-        if (isLocal && newHp < hp && newAlive) hurtFlash = 0.6f;
-        if (isLocal && !alive && newAlive && cam) { cam.transform.localPosition = Vector3.up * (StandHeight - 0.18f); pitch = 0f; }
+        if (newHp < hp && newAlive && newMax == maxHp) { if (isLocal) hurtFlash = 0.6f; Sfx.Play(Sfx.Hurt, Chest, 0.9f); }
+        bool died = alive && !newAlive, revived = !alive && newAlive;
         hp = newHp; maxHp = newMax; alive = newAlive;
+        if (died) StartRagdoll();
+        if (revived) EndRagdoll();
         int[] next = { -1, s1, s2, s3 };
         for (int i = 1; i < Slots; i++)
         {
@@ -92,6 +97,52 @@ public sealed class Merc : MonoBehaviour
         }
         twoHanded = two;
     }
+
+    /// 맞거나 밀려서 날아가는 힘. 번호가 바뀌었을 때 한 번만 적용한다.
+    public void SetPush(byte serial, Vector3 v, bool apply = true)
+    {
+        if (serial == pushSerial) return;
+        pushSerial = serial; push = v; pushTime = Time.time;
+        if (!apply || !isLocal || !alive) return;
+        knock += new Vector3(v.x, 0, v.z);
+        launch = Mathf.Max(launch, v.y);
+        Shake(Mathf.Clamp01(v.magnitude / 12f));
+    }
+
+    public void Shake(float amount) { shake = Mathf.Max(shake, amount); }
+
+    // ───────── 바보 같은 죽음 ─────────
+
+    private void StartRagdoll()
+    {
+        if (corpse) Destroy(corpse);
+        corpse = new GameObject("쓰러진 몸");
+        corpse.layer = CorpseLayer;
+        corpse.transform.SetPositionAndRotation(transform.position, transform.rotation);
+        var cap = corpse.AddComponent<CapsuleCollider>();
+        cap.center = Vector3.up * 0.9f; cap.height = 1.8f; cap.radius = 0.3f;
+        var rb = corpse.AddComponent<Rigidbody>();
+        rb.mass = 60f; rb.angularDamping = 0.4f;
+        bool flung = Time.time - pushTime < 0.6f;
+        rb.linearVelocity = (flung ? push : transform.forward * 1.5f) + Vector3.up * 2f;
+        rb.angularVelocity = Random.insideUnitSphere * (flung ? 10f : 4f);
+        if (puppet != null) puppet.root.SetParent(corpse.transform, false);
+        else new Puppet(corpse.transform, Puppet.Human).Animate(0f, 0.02f);
+        if (cc) cc.enabled = false;
+        deadTime = 0f;
+        Sfx.Play(Sfx.Thud, Chest, 1f, 0.8f);
+    }
+
+    private void EndRagdoll()
+    {
+        if (puppet != null) puppet.root.SetParent(transform, false);
+        if (corpse) Destroy(corpse);
+        corpse = null;
+        if (cc) cc.enabled = true;
+        if (isLocal && cam) { cam.transform.localPosition = Vector3.up * (StandHeight - 0.18f); pitch = 0f; }
+    }
+
+    private void OnDestroy() { if (corpse) Destroy(corpse); }
 
     public float CarriedWeight()
     {
@@ -115,18 +166,23 @@ public sealed class Merc : MonoBehaviour
         return basis * Quaternion.Euler(-20f + 70f * Mathf.Sin(t * Mathf.PI), -25f * t, 0f);
     }
 
+    private float Flicker() { return 1.7f * (0.82f + 0.36f * Mathf.PerlinNoise(Time.time * 7f, torchSeed)); }
+
     private void Update()
     {
-        if (swing > 0f) swing -= Time.deltaTime;
-        if (hurtFlash > 0f) hurtFlash -= Time.deltaTime;
+        float dt = Time.deltaTime;
+        if (swing > 0f) swing -= dt;
+        if (hurtFlash > 0f) hurtFlash -= dt;
+        if (shoveWait > 0f) shoveWait -= dt;
         if (!isLocal)
         {
-            float k = 1f - Mathf.Exp(-14f * Time.deltaTime);
+            float k = 1f - Mathf.Exp(-14f * dt);
             transform.SetPositionAndRotation(Vector3.Lerp(transform.position, netPos, k), Quaternion.Euler(0, yaw, 0));
             var step = transform.position - lastPos; step.y = 0f; lastPos = transform.position;
-            if (Time.deltaTime > 0f) pace = Mathf.Lerp(pace, step.magnitude / Time.deltaTime, 1f - Mathf.Exp(-10f * Time.deltaTime));
+            if (dt > 0f) pace = Mathf.Lerp(pace, step.magnitude / dt, 1f - Mathf.Exp(-10f * dt));
             puppet.torchProp.SetActive(alive && torchLit);
-            puppet.Animate(pace, Time.deltaTime, crouch, false, !alive);
+            puppet.Animate(alive ? pace : 0f, dt, alive && crouch);
+            if (alive && puppet.Stepped && !crouch) Sfx.Play(Sfx.Step, transform.position, pace > 4f ? 0.8f : 0.45f, 1f, 16f);
             torch.enabled = alive && torchLit;
             torch.intensity = Flicker();
             return;
@@ -135,7 +191,7 @@ public sealed class Merc : MonoBehaviour
         bool dungeon = Game.I.InDungeon;
         bool control = alive && Hud.Panel < 0 && Cursor.lockState == CursorLockMode.Locked;
         if (alive) { Look(control); Move(control, dungeon); }
-        else Spectate();
+        else Spectate(dt);
 
         torchLit = alive && dungeon && selected == 0 && twoHanded < 0;
         Aim(control);
@@ -154,38 +210,13 @@ public sealed class Merc : MonoBehaviour
         cam.transform.localRotation = Quaternion.Euler(pitch, 0, 0);
     }
 
-    private float Flicker() { return 1.7f * (0.82f + 0.36f * Mathf.PerlinNoise(Time.time * 7f, torchSeed)); }
-
-    /// 걸으면 화면이 위아래로 출렁이고, 뛰면 빠르고 크게 흔들리며 좌우로 기우뚱거린다. 손에 든 것도 따로 덜렁거린다.
-    private void Bob(float speed, bool grounded)
-    {
-        float dt = Time.deltaTime;
-        float run = Mathf.InverseLerp(WalkSpeed, SprintSpeed, speed);
-        float target = grounded ? Mathf.Clamp01(speed / 1.5f) : 0f;
-        bobAmount = Mathf.MoveTowards(bobAmount, target, dt * 6f);
-        bobPhase += dt * Mathf.PI * 2f * Mathf.Lerp(1.8f, 3.5f, run) * Mathf.Clamp01(speed / 1.5f);
-        if (grounded && !wasGrounded && fall < -3.5f) landDip = Mathf.Clamp(-fall * 0.03f, 0.05f, 0.22f);   // 착지할 때 푹 꺼진다
-        wasGrounded = grounded;
-        landDip = Mathf.MoveTowards(landDip, 0f, dt * 0.9f);
-
-        float sin = Mathf.Sin(bobPhase), stamp = Mathf.Abs(sin);
-        float up = (stamp - 0.5f) * Mathf.Lerp(0.07f, 0.14f, run) * bobAmount;
-        float side = sin * Mathf.Lerp(0.025f, 0.06f, run) * bobAmount;
-        float roll = -sin * Mathf.Lerp(1.4f, 4.2f, run) * bobAmount;
-        float nod = (stamp - 0.5f) * Mathf.Lerp(0.6f, 2.4f, run) * bobAmount;
-        cam.transform.localPosition += new Vector3(side, up - landDip, 0f);
-        cam.transform.localRotation = Quaternion.Euler(pitch + nod + landDip * 30f, 0, roll);
-        // 손은 화면보다 반 박자 늦게, 반대로 흔들린다.
-        float lag = Mathf.Sin(bobPhase - 0.9f);
-        handBob = new Vector3(-lag * 0.03f, -Mathf.Abs(lag) * 0.045f - landDip * 0.5f, 0f) * Mathf.Lerp(1f, 2.2f, run) * bobAmount;
-    }
-
     private void Move(bool control, bool dungeon)
     {
+        float dt = Time.deltaTime;
         var tier = dungeon && Game.I.ledger.tier >= 0 ? Ledger.Tiers[Game.I.ledger.tier] : Ledger.Tiers[1];
         float h = control ? Input.GetAxisRaw("Horizontal") : 0f, v = control ? Input.GetAxisRaw("Vertical") : 0f;
         crouch = control && Input.GetKey(KeyCode.C);
-        cc.height = Mathf.MoveTowards(cc.height, crouch ? CrouchHeight : StandHeight, 5f * Time.deltaTime);
+        cc.height = Mathf.MoveTowards(cc.height, crouch ? CrouchHeight : StandHeight, 5f * dt);
         cc.center = Vector3.up * cc.height / 2;
         cam.transform.localPosition = Vector3.up * (cc.height - 0.18f);
 
@@ -194,38 +225,76 @@ public sealed class Merc : MonoBehaviour
         bool sprint = moving && v > 0.1f && !crouch && !exhausted && Input.GetKey(KeyCode.LeftShift);
         if (sprint)
         {
-            stamina -= Time.deltaTime / tier.sprintSeconds; sinceSprint = 0f;
+            stamina -= dt / tier.sprintSeconds; sinceSprint = 0f;
             if (stamina <= 0f) { stamina = 0f; exhausted = true; }
         }
         else
         {
-            sinceSprint += Time.deltaTime;
-            if (sinceSprint > 1f) stamina = Mathf.Min(1f, stamina + Time.deltaTime * 0.22f);
+            sinceSprint += dt;
+            if (sinceSprint > 1f) stamina = Mathf.Min(1f, stamina + dt * 0.22f);
             if (stamina > 0.35f) exhausted = false;
         }
         float speed = (crouch ? CrouchSpeed : sprint ? SprintSpeed : WalkSpeed) * tier.speed / (1f + CarriedWeight() / 35f);
 
-        if (cc.isGrounded)
+        bool grounded = cc.isGrounded;
+        if (grounded)
         {
             fall = -2f;
             if (control && !crouch && Input.GetKeyDown(KeyCode.Space)) fall = 4.8f;
         }
-        fall -= 14f * Time.deltaTime;
-        cc.Move((dir * speed + Vector3.up * fall) * Time.deltaTime);
+        if (launch > 0f) { fall = launch; launch = 0f; }
+        fall -= 14f * dt;
+        cc.Move((dir * speed + knock + Vector3.up * fall) * dt);
+        knock = Vector3.MoveTowards(knock, Vector3.zero, (grounded ? 16f : 3f) * dt);
 
         var moved = transform.position - lastPos; moved.y = 0f; lastPos = transform.position;
-        Bob(Time.deltaTime > 0f ? moved.magnitude / Time.deltaTime : 0f, cc.isGrounded);
-        bool stepping = cc.isGrounded && moved.magnitude > 0.5f * Time.deltaTime;
+        Bob(dt > 0f ? moved.magnitude / dt : 0f, cc.isGrounded, sprint);
+        bool stepping = cc.isGrounded && moved.magnitude > 0.5f * dt;
         noise = (byte)(!stepping || crouch ? 0 : sprint ? 2 : 1);
-        if (transform.position.y < -20f) Teleport(Game.I.SpawnPoint(id));
+        if (!dungeon && transform.position.y < -20f) Teleport(Game.I.SpawnPoint(id));
     }
 
-    private void Spectate()
+    /// 걸으면 화면이 위아래로 출렁이고, 뛰면 빠르고 크게 흔들리며 좌우로 기우뚱거린다. 손에 든 것도 따로 덜렁거린다.
+    private void Bob(float speed, bool grounded, bool sprint)
     {
-        noise = 0; crouch = false;
+        float dt = Time.deltaTime;
+        float run = Mathf.InverseLerp(WalkSpeed, SprintSpeed, speed);
+        float target = grounded ? Mathf.Clamp01(speed / 1.5f) : 0f;
+        bobAmount = Mathf.MoveTowards(bobAmount, target, dt * 6f);
+        bobPhase += dt * Mathf.PI * 2f * Mathf.Lerp(1.8f, 3.5f, run) * Mathf.Clamp01(speed / 1.5f);
+        if (grounded && !wasGrounded && fall < -3.5f) { landDip = Mathf.Clamp(-fall * 0.03f, 0.05f, 0.22f); Sfx.Play(Sfx.Thud, transform.position, 0.6f, 1.3f); }   // 착지할 때 푹 꺼진다
+        wasGrounded = grounded;
+        landDip = Mathf.MoveTowards(landDip, 0f, dt * 0.9f);
+        int beat = Mathf.FloorToInt(bobPhase / Mathf.PI);
+        if (beat != lastBeat && grounded && bobAmount > 0.3f && !crouch) Sfx.Play(Sfx.Step, transform.position, sprint ? 0.7f : 0.35f, 1f);
+        lastBeat = beat;
+
+        float sin = Mathf.Sin(bobPhase), stamp = Mathf.Abs(sin);
+        float up = (stamp - 0.5f) * Mathf.Lerp(0.07f, 0.14f, run) * bobAmount;
+        float side = sin * Mathf.Lerp(0.025f, 0.06f, run) * bobAmount;
+        float roll = -sin * Mathf.Lerp(1.4f, 4.2f, run) * bobAmount;
+        float nod = (stamp - 0.5f) * Mathf.Lerp(0.6f, 2.4f, run) * bobAmount;
+        shake = Mathf.MoveTowards(shake, 0f, dt * 2.2f);
+        var jolt = Random.insideUnitSphere * shake * 5f;
+        cam.transform.localPosition += new Vector3(side, up - landDip, 0f);
+        cam.transform.localRotation = Quaternion.Euler(pitch + nod + landDip * 30f + jolt.x, jolt.y, roll + jolt.z);
+        // 손은 화면보다 반 박자 늦게, 반대로 흔들린다.
+        float lag = Mathf.Sin(bobPhase - 0.9f);
+        handBob = new Vector3(-lag * 0.03f, -Mathf.Abs(lag) * 0.045f - landDip * 0.5f, 0f) * Mathf.Lerp(1f, 2.2f, run) * bobAmount;
+    }
+
+    /// 쓰러진 직후에는 굴러가는 자기 몸의 눈으로 보고, 그 뒤에는 살아 있는 동료를 따라간다.
+    private void Spectate(float dt)
+    {
+        noise = 0; crouch = false; deadTime += dt;
         Merc watch = null;
         foreach (var m in Game.I.mercs.Values) if (m != this && m.alive) { watch = m; break; }
-        if (!watch) { cam.transform.SetPositionAndRotation(transform.position + Vector3.up * 0.4f, Quaternion.Euler(-10f, yaw, 25f)); return; }
+        if (corpse && (deadTime < 3.5f || !watch))
+        {
+            cam.transform.SetPositionAndRotation(corpse.transform.TransformPoint(0, 1.5f, 0.1f), corpse.transform.rotation * Quaternion.Euler(pitch, 0, 0));
+            return;
+        }
+        if (!watch) return;
         var back = watch.transform.position + Vector3.up * 2.2f - watch.transform.forward * 2.6f;
         cam.transform.SetPositionAndRotation(back, Quaternion.LookRotation(watch.Chest - back));
     }
@@ -234,46 +303,64 @@ public sealed class Merc : MonoBehaviour
     {
         aimLoot = null; aimThing = null;
         if (!control) return;
-        const int mask = (1 << 0) | (1 << Loot.Layer);
+        const int mask = World.SolidMask | (1 << Loot.Layer) | (1 << Monster.Layer);
         var ray = new Ray(cam.transform.position, cam.transform.forward);
         if (!Physics.SphereCast(ray, 0.1f, out var hit, Reach, mask, QueryTriggerInteraction.Ignore) &&
             !Physics.Raycast(ray, out hit, Reach, mask, QueryTriggerInteraction.Ignore)) return;
         aimLoot = hit.collider.GetComponent<Loot>();
         if (!aimLoot) aimThing = hit.collider.GetComponent<Interactable>();
+        if (aimThing && aimThing.kind < 0) aimThing = null;
     }
 
     private void Act()
     {
+        var g = Game.I;
         if (twoHanded < 0)
             for (int i = 0; i < Slots; i++) if (Input.GetKeyDown(KeyCode.Alpha1 + i)) selected = i;
 
         if (Input.GetKeyDown(KeyCode.E))
         {
-            if (aimLoot) Game.I.Request(new Req(Req.Pickup, aimLoot.id));
-            else if (aimThing && aimThing.kind == Interactable.Lever) Game.I.Request(new Req(Req.Lever));
-            else if (aimThing) Hud.Open(aimThing.kind);
+            if (aimLoot) g.Request(new Req(Req.Pickup, aimLoot.id));
+            else if (!aimThing) { }
+            else if (aimThing.kind == Interactable.Lever) g.Request(new Req(Req.Lever));
+            else if (aimThing.kind == Interactable.DoorKind) g.Request(new Req(Req.Door, aimThing.id, transform.position));
+            else if (aimThing.kind == Interactable.ChestKind) g.Request(new Req(Req.Chest, aimThing.id));
+            else Hud.Open(aimThing.kind);
         }
 
+        var origin = cam.transform.position; var fwd = cam.transform.forward;
         int held = twoHanded >= 0 ? twoHanded : selected > 0 ? slots[selected] : -1;
-        if (held >= 0 && Input.GetKeyDown(KeyCode.Q))
+        bool drop = Input.GetKeyDown(KeyCode.Q), toss = Input.GetMouseButtonDown(1);
+        if (held >= 0 && (drop || toss))
         {
-            var origin = cam.transform.position; var fwd = cam.transform.forward; float reach = 0.95f;
-            if (Physics.Raycast(origin, fwd, out var wall, 1.3f, 1 << 0)) reach = Mathf.Max(0.15f, wall.distance - 0.4f);
-            Game.I.Request(new Req(Req.Drop, held, origin + fwd * reach, fwd * 1.5f));
+            float reach = toss ? 0.7f : 0.95f;
+            if (Physics.Raycast(origin, fwd, out var wall, 1.3f, World.SolidMask)) reach = Mathf.Max(0.15f, wall.distance - 0.4f);
+            g.Request(new Req(Req.Drop, held, origin + fwd * reach, toss ? fwd * 9f + Vector3.up * 2.5f : fwd * 1.5f));
+            if (toss) Sfx.Play(Sfx.Whoosh, origin, 0.7f);
         }
         if (held >= 0 && twoHanded < 0 && swing <= 0f && Input.GetMouseButtonDown(0) &&
-            Game.I.loot.TryGetValue(held, out var item) && item.Info.weapon)
+            g.loot.TryGetValue(held, out var item) && item.Info.weapon)
         {
             swing = 0.6f;
-            Game.I.Request(new Req(Req.Swing, held, cam.transform.position, cam.transform.forward));
+            Sfx.Play(Sfx.Whoosh, origin, 0.7f, 1.3f);
+            g.Request(new Req(Req.Swing, held, origin, fwd));
+        }
+        // 밀치기: 동료든 적이든 앞에 있는 것을 떠민다.
+        if (g.InDungeon && shoveWait <= 0f && Input.GetKeyDown(KeyCode.F))
+        {
+            shoveWait = ShoveCooldown; Shake(0.25f);
+            Sfx.Play(Sfx.Whoosh, origin, 0.8f, 0.8f);
+            g.Request(new Req(Req.Shove, 0, transform.position, transform.forward));
         }
     }
 
     private void Lighting(bool dungeon)
     {
         Game.I.sun.enabled = !dungeon;
-        RenderSettings.ambientLight = dungeon ? new Color(0.010f, 0.010f, 0.014f) : new Color(0.55f, 0.55f, 0.50f);
-        cam.backgroundColor = dungeon ? new Color(0.005f, 0.006f, 0.010f) : new Color(0.55f, 0.70f, 0.85f);
+        RenderSettings.ambientLight = dungeon ? new Color(0.008f, 0.008f, 0.012f) : new Color(0.55f, 0.55f, 0.50f);
+        cam.backgroundColor = dungeon ? new Color(0.004f, 0.005f, 0.008f) : new Color(0.55f, 0.70f, 0.85f);
+        RenderSettings.fog = dungeon;
+        RenderSettings.fogMode = FogMode.Exponential; RenderSettings.fogDensity = 0.07f; RenderSettings.fogColor = new Color(0.004f, 0.005f, 0.008f);
         torch.enabled = torchLit;
         torch.intensity = Flicker();
         torchProp.SetActive(torchLit);
