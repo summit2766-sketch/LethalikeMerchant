@@ -10,7 +10,8 @@ public static class MakeBuild
     {
         string target = Environment.GetEnvironmentVariable("DUNGEON_PLAYER_PATH");
         if (string.IsNullOrWhiteSpace(target))
-            target = Path.GetFullPath("Builds/Windows/DungeonMerchant.exe");
+            target = Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath,
+                "../Builds/Windows/DungeonMerchant.exe"));
         Directory.CreateDirectory(Path.GetDirectoryName(target));
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
             scenes = new[] { "Assets/Scenes/Guild.unity" },
