@@ -156,7 +156,7 @@ public static class Setup
         log.Add("은신처 " + World.Hides.Count + "곳 (웅크려 들어가는 곳 " + lowHides + ")");
         if (World.Hides.Count < World.PatrolPoints.Count) { Fail("은신처가 방 수보다 적음"); return false; }
         foreach (var hd in World.Hides)
-            if (World.HideAt(hd.box.center - Vector3.up * (hd.box.extents.y - 0.05f), true) < 0 || (hd.low && World.HideAt(hd.box.center - Vector3.up * (hd.box.extents.y - 0.05f), false) >= 0))
+            if (World.HideAt(hd.box.center - Vector3.up * (hd.box.extents.y - 0.05f), true, true) < 0 || (hd.low && World.HideAt(hd.box.center - Vector3.up * (hd.box.extents.y - 0.05f), false) >= 0))
             { Fail("은신처 판정이 맞지 않음"); return false; }
         if (blocked > 0)
         {
@@ -441,7 +441,7 @@ public static class Setup
     private static void NetFinish(int code)
     {
         SessionState.SetString(NetKey, "");
-        Monster.Frozen = false; Merc.ForceCrouch = false;
+        Monster.Frozen = false; Merc.ForceCrouch = false; Merc.ForceProne = -1; Merc.TestMove = Vector3.zero; Merc.TestJump = false;
         EditorApplication.update -= NetTick;
         Application.logMessageReceived -= OnLog;
         foreach (var line in log) Debug.Log("NET " + line);
@@ -576,16 +576,46 @@ public static class Setup
     // 시야를 끊고 숨으면 추격이 풀리는지, 숨는 걸 들키면 끌려 나오는지 실제 적을 붙여서 본다.
 
     public static void HideCheck() { StartNet("hide"); }
-    private static World.Hide closetHide; private static Monster hunter; private static int hpWas;
+    private static float peakY; private static int frames;
+    private static World.Hide Pick(System.Predicate<World.Hide> want, params Vector3[] spots)
+    {
+        World.Hide first = default; bool any = false;
+        foreach (var h in World.Hides)
+        {
+            if (!want(h)) continue;
+            if (!any) { first = h; any = true; }
+            var q = Quaternion.Euler(0, h.spot.yaw, 0); bool free = true;
+            for (int i = 0; i < spots.Length && free; i++)
+            {
+                var at = h.spot.pos + q * spots[i] + Vector3.up;
+                if (Physics.CheckSphere(at, 0.45f, World.SolidMask, QueryTriggerInteraction.Ignore)) free = false;
+                if (i > 0 && Physics.Linecast(h.spot.pos + q * spots[i - 1] + Vector3.up, at, World.SolidMask)) free = false;
+                if (!NavMesh.SamplePosition(at - Vector3.up, out _, 0.4f, NavMesh.AllAreas)) free = false;
+            }
+            if (free) return h;
+        }
+        return first;
+    }
+    private static string Blocker(Merc me, Vector3 dir)
+    {
+        string names = "";
+        foreach (float y in new[] { 0.9f, 0.4f, 0.25f })
+            foreach (var hit in Physics.SphereCastAll(me.transform.position + Vector3.up * y, 0.2f, dir.normalized, 1.5f, ~0, QueryTriggerInteraction.Ignore))
+                if (hit.collider.transform.root != me.transform.root) names += hit.collider.name + "(높이 " + y + ", 층 " + hit.collider.gameObject.layer + ", 거리 " + hit.distance.ToString("F2") + ") ";
+        return names == "" ? "없음" : names;
+    }
+    private static World.Hide closetHide, loftHide, benchHide; private static Monster hunter; private static int hpWas;
 
     private static void HideTick(Game g)
     {
         var me = g.local;
+        if (me) { peakY = Mathf.Max(peakY, me.transform.position.y); frames++; }
         switch (step)
         {
             case 0:
                 if (Wait(0.5)) return;
                 Monster.Frozen = true;
+                QualitySettings.vSyncCount = 0; Application.targetFrameRate = 120;
                 g.StartSession(NetMode.Solo);
                 step++; break;
             case 1:
@@ -593,15 +623,15 @@ public static class Setup
                 if (Wait(0.5)) return;
                 if (!Depart(g, 1)) return;
                 int low = 0, loft = 0, closet = 0;
-                foreach (var h in World.Hides) { if (h.door) closet++; else if (h.box.min.y > 1f) loft++; else low++; }
-                log.Add("은신처 종류: 숙여 들어가는 곳 " + low + ", 올라가는 곳 " + loft + ", 옷장 " + closet);
+                foreach (var mine in World.Mines) mine.gameObject.SetActive(false);
+                foreach (var h in World.Hides) { if (h.door) closet++; else if (h.need == 1) loft++; else low++; }
+                log.Add("은신처 종류: 엎드려 들어가는 곳 " + low + ", 올라가는 곳 " + loft + ", 옷장 " + closet);
                 if (low == 0 || loft == 0 || closet == 0) { NetFail("은신처 세 종류가 다 나오지 않음"); return; }
-                foreach (var h in World.Hides) if (h.door) { closetHide = h; break; }
+                closetHide = Pick(h => h.door, new Vector3(1.2f, 0, 2.6f), new Vector3(-0.6f, 0, 4.4f), new Vector3(0, 0, 1.6f));
                 // 옷장 앞에 서 있다가 들킨다.
                 var q = Quaternion.Euler(0, closetHide.spot.yaw, 0);
-                me.selected = 1;
-                me.Teleport(closetHide.spot.pos + q * new Vector3(2.6f, 0.1f, 3.6f)); me.selected = 1;
-                hunter = g.monsters[98] = Monster.Create(98, Monster.Goblin, closetHide.spot.pos + q * new Vector3(0, 0, 5.5f), closetHide.spot.yaw + 180f, false);
+                me.Teleport(closetHide.spot.pos + q * new Vector3(1.2f, 0.1f, 2.6f));
+                hunter = g.monsters[98] = Monster.Create(98, Monster.Goblin, closetHide.spot.pos + q * new Vector3(-0.6f, 0, 4.2f), closetHide.spot.yaw + 180f, false);
                 hunter.thaw = true;
                 step++; break;
             }
@@ -619,7 +649,7 @@ public static class Setup
                 if (!me.Hidden) { NetFail("문 닫힌 옷장 안인데 숨은 것으로 치지 않음 (횃불 " + me.torchLit + ", 문 열림 " + closetHide.door.open + ", 판정 " + World.HideAt(me.transform.position, false) + ", 적 " + hunter.state + ")"); return; }
                 step++; break;
             case 5:
-                if (Until(hunter.state == Monster.S.Patrol, 14, "추격이 풀리기")) return;
+                if (Until(hunter.state == Monster.S.Patrol, 14, "추격이 풀리기(적 상태 " + hunter.state + ", 나와의 거리 " + Vector3.Distance(hunter.transform.position, me.transform.position).ToString("F1") + ")")) return;
                 if (me.hp != hpWas || closetHide.door.open) { NetFail("시야를 끊고 숨었는데 들킴"); return; }
                 log.Add("시야를 끊고 옷장에 숨으니 추격이 풀림");
                 // 문을 열면 숨은 것이 아니다.
@@ -632,8 +662,8 @@ public static class Setup
                 g.Request(new Req(Req.Door, closetHide.door.id, me.transform.position));
                 // 이번에는 보는 앞에서 숨는다.
                 var q = Quaternion.Euler(0, closetHide.spot.yaw, 0);
-                me.Teleport(closetHide.spot.pos + q * new Vector3(2.6f, 0.1f, 3.6f)); me.selected = 1;
-                hunter.transform.position = closetHide.spot.pos + q * new Vector3(0, 0, 6.5f);
+                me.Teleport(closetHide.spot.pos + q * new Vector3(1.2f, 0.1f, 2.6f));
+                hunter.transform.position = closetHide.spot.pos + q * new Vector3(-0.6f, 0, 4.4f);
                 hunter.GetComponent<NavMeshAgent>().Warp(hunter.transform.position);
                 hunter.transform.rotation = Quaternion.Euler(0, closetHide.spot.yaw + 180f, 0);
                 step++; break;
@@ -647,6 +677,56 @@ public static class Setup
                 if (Until(me.hp < hpWas || !me.alive, 10, "들킨 뒤 끌려 나오기")) return;
                 if (!closetHide.door.open) { NetFail("적이 옷장 문을 열지 않고 때림"); return; }
                 log.Add("보는 앞에서 숨으니 적이 옷장 문을 열고 공격함");
+                Object.Destroy(hunter.gameObject); g.monsters.Remove(98);
+                // 선반: 궤짝을 딛고 두 번 뛰어오른다.
+                loftHide = Pick(h => !h.door && h.need == 1, new Vector3(0.84f, 0, 1.9f), new Vector3(0.84f, 0, 1.3f));
+                {
+                    var q = Quaternion.Euler(0, loftHide.spot.yaw, 0);
+                    me.Teleport(loftHide.spot.pos + q * new Vector3(0.84f, 0.1f, 1.9f)); me.selected = 1;
+                    Merc.TestMove = q * Vector3.back; Merc.TestJump = true; peakY = 0f; frames = 0;
+                }
+                step++; break;
+            case 9:
+                if (Wait(1.1)) return;
+                if (me.transform.position.y < 0.4f) { NetFail("뛰어서 궤짝에 오르지 못함 (위치 " + (Quaternion.Inverse(Quaternion.Euler(0, loftHide.spot.yaw, 0)) * (me.transform.position - loftHide.spot.pos)).ToString("F2") + ", 살아 있음 " + me.alive + ", 점프 대기 " + Merc.TestJump + ", 엎드림 " + me.prone + ", 체력 " + me.hp + ", 최고 높이 " + peakY.ToString("F2") + ", 프레임 " + frames + ", 앞을 막은 것 " + Blocker(me, Merc.TestMove) + ")"); return; }
+                Merc.TestMove = Quaternion.Euler(0, loftHide.spot.yaw, 0) * Vector3.left; Merc.TestJump = true;
+                step++; break;
+            case 10:
+                if (me.transform.position.y > 1.0f && (Quaternion.Inverse(Quaternion.Euler(0, loftHide.spot.yaw, 0)) * (me.transform.position - loftHide.spot.pos)).x < 0.1f) Merc.TestMove = Vector3.zero;
+                if (Wait(1.1)) return;
+                Merc.TestMove = Vector3.zero;
+                if (me.transform.position.y < 0.95f) { NetFail("궤짝에서 선반으로 오르지 못함 (높이 " + me.transform.position.y.ToString("F2") + ")"); return; }
+                if (me.Hidden) { NetFail("선반 위에 서 있기만 한데 숨은 것으로 침"); return; }
+                Merc.ForceCrouch = true;
+                step++; break;
+            case 11:
+                if (Wait(0.6)) return;
+                if (!me.Hidden) { NetFail("선반 위에서 웅크렸는데 숨은 것으로 치지 않음 (위치 " + (Quaternion.Inverse(Quaternion.Euler(0, loftHide.spot.yaw, 0)) * (me.transform.position - loftHide.spot.pos)).ToString("F2") + ")"); return; }
+                log.Add("궤짝을 딛고 선반에 뛰어올라 웅크리니 은신됨");
+                Merc.ForceCrouch = false;
+                // 평상: 엎드려 기어 들어간다.
+                benchHide = Pick(h => h.need == 2, new Vector3(0, 0, 2.1f), new Vector3(0, 0, 1.6f));
+                me.Teleport(benchHide.spot.pos + Quaternion.Euler(0, benchHide.spot.yaw, 0) * new Vector3(0, 0.1f, 2.1f)); me.selected = 1;
+                step++; break;
+            case 12:
+                if (Wait(0.4)) return;
+                Merc.TestMove = Quaternion.Euler(0, benchHide.spot.yaw, 0) * Vector3.back;   // 서서는 못 들어간다
+                step++; break;
+            case 13:
+                if (Wait(1.0)) return;
+                if (World.HideZone(me.transform.position) >= 0) { NetFail("서서 평상 밑으로 들어감"); return; }
+                Merc.ForceProne = 1;
+                step++; break;
+            case 14:
+                if (Wait(2.5)) return;
+                Merc.TestMove = Vector3.zero;
+                if (!me.Hidden) { NetFail("엎드려 평상 밑에 들어갔는데 숨은 것으로 치지 않음 (위치 " + (Quaternion.Inverse(Quaternion.Euler(0, benchHide.spot.yaw, 0)) * (me.transform.position - benchHide.spot.pos)).ToString("F2") + ", 엎드림 " + me.prone + ", 키 " + me.GetComponent<CharacterController>().height.ToString("F2") + ", 횃불 " + me.torchLit + ", 앞을 막은 것 " + Blocker(me, Quaternion.Euler(0, benchHide.spot.yaw, 0) * Vector3.back) + ")"); return; }
+                Merc.ForceProne = -1; me.prone = false;   // 밑에서 일어나려 해 본다
+                step++; break;
+            case 15:
+                if (Wait(0.5)) return;
+                if (!me.prone || !me.Hidden) { NetFail("평상 밑에서 일어서짐"); return; }
+                log.Add("엎드려 평상 밑으로 기어 들어가니 은신됨. 밑에서는 못 일어남");
                 step = 0; NetFinish(0); break;
         }
     }

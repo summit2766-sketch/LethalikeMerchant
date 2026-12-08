@@ -6,10 +6,12 @@ using UnityEngine;
 public sealed class Merc : MonoBehaviour
 {
     public const int Layer = 8, CorpseLayer = 12, Slots = 4;
-    public const float WalkSpeed = 3.2f, SprintSpeed = 5.2f, CrouchSpeed = 1.6f, StandHeight = 1.8f, CrouchHeight = 1.1f;
+    public const float WalkSpeed = 3.2f, SprintSpeed = 5.2f, CrouchSpeed = 1.6f, StandHeight = 1.8f, CrouchHeight = 1.1f, ProneHeight = 0.5f, ProneSpeed = 0.9f;
     // 밝기. 횃불을 넣으면 DarkSight 거리 안쪽 윤곽만 겨우 보이고 그 너머는 안개에 묻힌다.
     public const float TorchRange = 9f, TorchPower = 1.45f, TorchFog = 0.095f, DarkSight = 4.5f, DarkFog = 0.3f;
     private float fogNow = 0.095f;
+    public const float JumpSpeed = 4.8f;   // 0.8m쯤 뛰어오른다. 궤짝(0.55m)을 딛고 선반(1.1m)에 오를 수 있는 높이
+    private float airborne; private bool lay;   // 바로 전까지 엎드려 있었는지
     public const float BobScale = 0.7f;   // 걷고 뛸 때 화면 흔들림 세기
     public const float Reach = 2.6f, AdaptSeconds = 2.7f, ShoveCooldown = 1.0f;
 
@@ -44,7 +46,7 @@ public sealed class Merc : MonoBehaviour
         if (local)
         {
             m.cc = go.AddComponent<CharacterController>();
-            m.cc.height = StandHeight; m.cc.radius = 0.35f; m.cc.center = Vector3.up * StandHeight / 2; m.cc.stepOffset = 0.35f; m.cc.slopeLimit = 50f;
+            m.cc.height = StandHeight; m.cc.radius = 0.35f; m.cc.center = Vector3.up * StandHeight / 2; m.cc.stepOffset = 0.35f; m.cc.slopeLimit = 50f; m.cc.minMoveDistance = 0f;
             var eye = new GameObject("눈");
             eye.transform.SetParent(go.transform, false);
             eye.transform.localPosition = Vector3.up * (StandHeight - 0.18f);
@@ -177,7 +179,8 @@ public sealed class Merc : MonoBehaviour
     public bool Hidden => hideIndex >= 0 && hideIndex < World.Hides.Count;
     public float HiddenFor => Time.time - hideStart;
     public Vector3 HideFront => World.Hides[hideIndex].front;
-    public static bool ForceCrouch;   // 자동 점검용
+    public static bool ForceCrouch, TestJump; public static int ForceProne = -1; public static Vector3 TestMove;   // 자동 점검용
+    public bool prone;   // 엎드림. Z로 눕고 일어난다
     public void ExposeHide(Vector3 from)
     {
         var door = Hidden ? World.Hides[hideIndex].door : null;
@@ -187,7 +190,7 @@ public sealed class Merc : MonoBehaviour
     private void Update()
     {
         float dt = Time.deltaTime;
-        int hide = alive && !torchLit && Game.I.InDungeon ? World.HideAt(transform.position, crouch) : -1;
+        int hide = alive && !torchLit && Game.I.InDungeon ? World.HideAt(transform.position, crouch, prone) : -1;
         if (hide >= 0 && hideIndex < 0) hideStart = Time.time;
         hideIndex = hide;
         if (swing > 0f) swing -= dt;
@@ -200,7 +203,8 @@ public sealed class Merc : MonoBehaviour
             var step = transform.position - lastPos; step.y = 0f; lastPos = transform.position;
             if (dt > 0f) pace = Mathf.Lerp(pace, step.magnitude / dt, 1f - Mathf.Exp(-10f * dt));
             puppet.torchProp.SetActive(alive && torchLit);
-            puppet.Animate(alive ? pace : 0f, dt, alive && crouch);
+            puppet.Animate(alive ? pace : 0f, dt, alive && (crouch || prone));
+            if (alive && prone) { puppet.root.localRotation = Quaternion.Euler(82f, 0, 0); puppet.root.localPosition = Vector3.up * 0.28f; }
             if (alive && puppet.Stepped && !crouch) Sfx.Play(Sfx.Step, transform.position, pace > 4f ? 0.8f : 0.45f, 1f, 16f);
             torch.enabled = alive && torchLit;
             torch.intensity = Flicker();
@@ -235,13 +239,22 @@ public sealed class Merc : MonoBehaviour
         var tier = dungeon && Game.I.ledger.tier >= 0 ? Ledger.Tiers[Game.I.ledger.tier] : Ledger.Tiers[1];
         float h = control ? Input.GetAxisRaw("Horizontal") : 0f, v = control ? Input.GetAxisRaw("Vertical") : 0f;
         crouch = (control && Input.GetKey(KeyCode.C)) || ForceCrouch;
-        cc.height = Mathf.MoveTowards(cc.height, crouch ? CrouchHeight : StandHeight, 5f * dt);
+        bool wasProne = lay;
+        if (control && Input.GetKeyDown(KeyCode.Z)) prone = !prone;
+        if (control && prone && (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.C))) prone = false;
+        if (ForceProne >= 0) prone = ForceProne == 1;
+        // 머리 위가 막혀 있으면 일어나지 못한다.
+        if (wasProne && !prone && Physics.CheckCapsule(transform.position + Vector3.up * 0.3f, transform.position + Vector3.up * (CrouchHeight - 0.25f), 0.22f, World.SolidMask, QueryTriggerInteraction.Ignore)) prone = true;
+        lay = prone;
+        if (TestMove != Vector3.zero) { h = 0f; v = 0f; }
+        cc.height = Mathf.MoveTowards(cc.height, prone ? ProneHeight : crouch ? CrouchHeight : StandHeight, 5f * dt);
+        cc.radius = Mathf.Min(0.35f, cc.height / 2f);
         cc.center = Vector3.up * cc.height / 2;
         cam.transform.localPosition = Vector3.up * (cc.height - 0.18f);
 
-        var dir = Vector3.ClampMagnitude(transform.right * h + transform.forward * v, 1f);
+        var dir = TestMove != Vector3.zero ? TestMove.normalized : Vector3.ClampMagnitude(transform.right * h + transform.forward * v, 1f);
         bool moving = dir.sqrMagnitude > 0.01f;
-        bool sprint = moving && v > 0.1f && !crouch && !exhausted && Input.GetKey(KeyCode.LeftShift);
+        bool sprint = moving && v > 0.1f && !crouch && !prone && !exhausted && Input.GetKey(KeyCode.LeftShift);
         if (sprint)
         {
             stamina -= dt / tier.sprintSeconds; sinceSprint = 0f;
@@ -253,15 +266,16 @@ public sealed class Merc : MonoBehaviour
             if (sinceSprint > 1f) stamina = Mathf.Min(1f, stamina + dt * 0.22f);
             if (stamina > 0.35f) exhausted = false;
         }
-        float speed = (crouch ? CrouchSpeed : sprint ? SprintSpeed : WalkSpeed) * tier.speed / (1f + CarriedWeight() / 35f);
+        float speed = (prone ? ProneSpeed : crouch ? CrouchSpeed : sprint ? SprintSpeed : WalkSpeed) * tier.speed / (1f + CarriedWeight() / 35f);
 
-        bool grounded = cc.isGrounded;
+        if (airborne > 0f) airborne -= dt;
+        bool grounded = cc.isGrounded && airborne <= 0f;   // 막 뛰어오른 직후에는 땅에 붙은 것으로 치지 않는다
         if (grounded)
         {
             fall = -2f;
-            if (control && !crouch && Input.GetKeyDown(KeyCode.Space)) fall = 4.8f;
+            if (!crouch && !prone && !wasProne && ((control && Input.GetKeyDown(KeyCode.Space)) || TestJump)) { fall = JumpSpeed; airborne = 0.12f; TestJump = false; }
         }
-        if (launch > 0f) { fall = launch; launch = 0f; }
+        if (launch > 0f) { fall = launch; launch = 0f; airborne = 0.12f; }
         fall -= 14f * dt;
         cc.Move((dir * speed + knock + Vector3.up * fall) * dt);
         knock = Vector3.MoveTowards(knock, Vector3.zero, (grounded ? 16f : 3f) * dt);
@@ -269,7 +283,7 @@ public sealed class Merc : MonoBehaviour
         var moved = transform.position - lastPos; moved.y = 0f; lastPos = transform.position;
         Bob(dt > 0f ? moved.magnitude / dt : 0f, cc.isGrounded, sprint);
         bool stepping = cc.isGrounded && moved.magnitude > 0.5f * dt;
-        noise = (byte)(!stepping || crouch ? 0 : sprint ? 2 : 1);
+        noise = (byte)(!stepping || crouch || prone ? 0 : sprint ? 2 : 1);
         if (!dungeon && transform.position.y < -20f) Teleport(Game.I.SpawnPoint(id));
     }
 
@@ -307,7 +321,7 @@ public sealed class Merc : MonoBehaviour
     /// 쓰러진 직후에는 굴러가는 자기 몸의 눈으로 보고, 그 뒤에는 살아 있는 동료를 따라간다.
     private void Spectate(float dt)
     {
-        noise = 0; crouch = false; deadTime += dt;
+        noise = 0; crouch = false; prone = false; deadTime += dt;
         Merc watch = null;
         foreach (var m in Game.I.mercs.Values) if (m != this && m.alive) { watch = m; break; }
         if (corpse && (deadTime < 3.5f || !watch))
@@ -397,7 +411,7 @@ public sealed class Merc : MonoBehaviour
     public void WriteState(FastBufferWriter w)
     {
         w.WriteValueSafe(transform.position); w.WriteValueSafe(yaw); w.WriteValueSafe(pitch);
-        w.WriteValueSafe((byte)((crouch ? 1 : 0) | (torchLit ? 2 : 0)));
+        w.WriteValueSafe((byte)((crouch ? 1 : 0) | (torchLit ? 2 : 0) | (prone ? 4 : 0)));
         w.WriteValueSafe((byte)selected); w.WriteValueSafe(noise);
     }
 
@@ -406,6 +420,6 @@ public sealed class Merc : MonoBehaviour
         r.ReadValueSafe(out Vector3 pos); r.ReadValueSafe(out float y); r.ReadValueSafe(out float p);
         r.ReadValueSafe(out byte flags); r.ReadValueSafe(out byte sel); r.ReadValueSafe(out byte n);
         if (!apply) return;
-        netPos = pos; yaw = y; pitch = p; crouch = (flags & 1) != 0; torchLit = (flags & 2) != 0; selected = sel; noise = n;
+        netPos = pos; yaw = y; pitch = p; crouch = (flags & 1) != 0; torchLit = (flags & 2) != 0; prone = (flags & 4) != 0; selected = sel; noise = n;
     }
 }

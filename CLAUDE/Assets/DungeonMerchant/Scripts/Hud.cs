@@ -97,7 +97,7 @@ public sealed class Hud : MonoBehaviour
         }
         if (!string.IsNullOrEmpty(g.menuNotice)) { GUILayout.Space(10); GUILayout.Label("<color=#ffb070>" + g.menuNotice + "</color>", label); }
         GUILayout.FlexibleSpace();
-        GUILayout.Label("WASD 이동 · Shift 달리기 · C 웅크리기 · Space 점프\n1~4 칸 선택 · E 줍기/열기 · Q 내려놓기 · 우클릭 던지기\nF 밀치기 · 좌클릭 검", small);
+        GUILayout.Label("WASD 이동 · Shift 달리기 · C 웅크리기 · Z 엎드리기 · Space 점프\n1~4 칸 선택 · E 줍기/열기 · Q 내려놓기 · 우클릭 던지기\nF 밀치기 · 좌클릭 검", small);
         GUILayout.EndArea();
     }
 
@@ -163,8 +163,19 @@ public sealed class Hud : MonoBehaviour
         else if (me.aimThing) prompt = me.aimThing.prompt;
         if (prompt != null) Shadowed(new Rect(0, H / 2 + 26, W, 28), prompt, center);
         if (me.Hidden) Shadowed(new Rect(0, H - 150, W, 28), "<color=#7fe0d0>은신 중</color>", center);
-        else if (me.alive && Game.I.InDungeon && World.HideAt(me.transform.position, me.crouch) >= 0)
-            Shadowed(new Rect(0, H - 150, W, 28), "<color=#ffb060>횃불 빛이 새어 나간다 · 2~4번으로 횃불 넣기</color>", center);
+        else if (me.alive && Game.I.InDungeon)
+        {
+            int zone = World.HideZone(me.transform.position);
+            if (zone >= 0)
+            {
+                var hide = World.Hides[zone];
+                string lack = hide.door && hide.door.open ? "옷장 문을 닫아야 숨는다 · E"
+                    : hide.need == 2 && !me.prone ? "엎드려야 숨는다 · Z"
+                    : hide.need == 1 && !me.crouch && !me.prone ? "웅크려야 숨는다 · C"
+                    : "횃불 빛이 새어 나간다 · 2~4번으로 횃불 넣기";
+                Shadowed(new Rect(0, H - 150, W, 28), "<color=#ffb060>" + lack + "</color>", center);
+            }
+        }
     }
 
     private void WorldLabels(Game g, Merc me, float scale)

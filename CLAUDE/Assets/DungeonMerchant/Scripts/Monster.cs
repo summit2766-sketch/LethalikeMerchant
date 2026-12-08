@@ -21,7 +21,7 @@ public sealed class Monster : MonoBehaviour
 
     public static readonly Kind[] Kinds =
     {
-        new Kind { name = "고블린", hp = 3, damage = 2, patrolSpeed = 1.55f, chaseSpeed = 3.9f, windup = 0.45f, recover = 1.2f, height = 1.25f, width = 0.6f, bash = 2.5f, shove = 1.3f, punch = 5f,  voice = 1.5f },
+        new Kind { name = "고블린", hp = 3, damage = 2, patrolSpeed = 0.9f, chaseSpeed = 2.3f, windup = 0.45f, recover = 1.2f, height = 1.25f, width = 0.6f, bash = 2.5f, shove = 1.3f, punch = 5f,  voice = 1.5f },
         new Kind { name = "오크",   hp = 8, damage = 5, patrolSpeed = 1.4f, chaseSpeed = 3.9f, windup = 0.90f, recover = 2.0f, height = 2.30f, width = 1.0f, bash = 0.9f, shove = 0f,   punch = 11f, voice = 0.6f },
         new Kind { name = "미믹",   hp = 6, damage = 3, patrolSpeed = 2.0f, chaseSpeed = 4.3f, windup = 0.35f, recover = 1.0f, height = 0.65f, width = 0.9f, bash = 4.0f, shove = 1.0f, punch = 4f,  voice = 0.9f },
     };
@@ -90,6 +90,8 @@ public sealed class Monster : MonoBehaviour
 
     public const float BumpRange = 0.8f;   // 숨는 걸 못 봤어도 입구에 이만큼 바짝 붙으면 알아챈다
     public bool thaw;   // 자동 점검용: Frozen이어도 이 적은 움직인다
+    public const float StallSeconds = 5f, ShunSeconds = 8f;   // 이만큼 못 때리고 서 있으면 포기하고, 그 뒤 한동안은 그 사람을 못 본 척한다
+    private float stall, shunUntil; private Merc shun;
     private Merc sawWho, caught; private float sawTime, caughtUntil;
 
     private bool Sees(Merc m, float range, bool anyAngle, out float dist)
@@ -258,8 +260,8 @@ public sealed class Monster : MonoBehaviour
         Merc seen = null; float seenDist = float.MaxValue;
         foreach (var m in Game.I.mercs.Values)
         {
-            if (!m.alive) continue;
-            float range = Hunting ? SeeChasing : m.torchLit ? SeeTorch : m.crouch ? SeeCrouched : SeeDark;
+            if (!m.alive || (m == shun && Time.time < shunUntil)) continue;
+            float range = Hunting ? SeeChasing : m.torchLit ? SeeTorch : m.crouch || m.prone ? SeeCrouched : SeeDark;
             if (Sees(m, range, Hunting, out float d) && d < seenDist) { seen = m; seenDist = d; }
         }
         if (seen)
@@ -290,6 +292,19 @@ public sealed class Monster : MonoBehaviour
         }
         bash = 0f;
 
+        // 쫓고는 있는데 닿지 못해 제자리에서 못 때리는 시간이 길어지면 포기한다. (높은 데 올라갔거나 길이 없을 때)
+        if (Hunting)
+        {
+            bool stuck = state != S.Chase || agent.velocity.sqrMagnitude < 0.2f;
+            stall = stuck ? stall + dt : Mathf.Max(0f, stall - dt * 2f);
+            if (stall > StallSeconds)
+            {
+                shun = target; shunUntil = Time.time + ShunSeconds; stall = 0f; target = null;
+                state = S.Patrol; if (type != Mimic) NextPatrol();
+            }
+        }
+        else stall = 0f;
+
         switch (state)
         {
             case S.Patrol:
@@ -300,7 +315,8 @@ public sealed class Monster : MonoBehaviour
             case S.Investigate:
                 agent.isStopped = false; agent.speed = (k.patrolSpeed + k.chaseSpeed) / 2;
                 agent.SetDestination(clue);
-                if (!agent.pathPending && agent.remainingDistance < 1.2f)
+                // 다 왔거나, 더 갈 수 없는 곳이라 멈춰 섰으면 잠깐 두리번거리다 돌아간다.
+                if (!agent.pathPending && (agent.remainingDistance < 1.2f || agent.velocity.sqrMagnitude < 0.05f))
                 {
                     transform.Rotate(0, 90f * dt, 0);
                     timer -= dt;
@@ -323,6 +339,7 @@ public sealed class Monster : MonoBehaviour
                 {
                     var away = target.transform.position - transform.position; away.y = 0f;
                     Game.I.DamageMerc(target, k.damage, away.normalized * k.punch + Vector3.up * (2f + k.punch * 0.35f));
+                    stall = 0f;
                 }
                 state = S.Recover; timer = k.recover;
                 break;
