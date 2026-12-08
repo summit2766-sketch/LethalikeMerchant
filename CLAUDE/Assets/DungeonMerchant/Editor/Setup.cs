@@ -201,8 +201,8 @@ public static class Setup
                 g.Request(new Req(Req.Depart));
                 if (g.phase != Phase.Town) { Fail("의뢰와 고용 없이 출발함"); return; }
                 if (CanDraw) Shot(me.cam, "shot_town", 1280, 720);
-                g.Request(new Req(Req.Hire, Ledger.HumanRace * 10));
-                if (me.race >= 0) { Fail("고를 수 없는 종족이 골라짐"); return; }
+                g.Request(new Req(Req.Hire, 990));
+                if (me.race >= 0) { Fail("없는 종족이 골라짐"); return; }
                 // 종족마다 체력 배율이 다르게 들어가는지
                 for (int race = 0; race < Ledger.Races.Length; race++)
                 {
@@ -325,8 +325,19 @@ public static class Setup
             case 7:
                 if (Wait(0.4)) return;
                 if (CanDraw) { Shot(me.cam, "shot_wagon", 1280, 720); me.Teleport(World.WagonPos + new Vector3(-2.2f, 0.1f, 0f)); }
+                {
+                    // 짐이 너무 무거우면 출발하지 못한다. 덜어내면 떠난다.
+                    var heavy = new System.Collections.Generic.List<Loot>(); float kg = World.Wagon.Load();
+                    int statue = Data.IndexOf("item", "item_statue");
+                    while (kg <= Wagon.Capacity) { var rock = g.SpawnLoot(statue, World.WagonPos + Vector3.up * (1.2f + heavy.Count * 0.2f), Vector3.zero); heavy.Add(rock); kg += rock.Info.weight; }
+                    Physics.SyncTransforms();
+                    g.Request(new Req(Req.Lever));
+                    if (g.phase == Phase.Leaving) { Fail("짐이 한도를 넘었는데 출발함 (" + World.Wagon.Load() + "kg)"); return; }
+                    log.Add("짐 " + World.Wagon.Load() + "kg은 한도 " + Wagon.Capacity + "kg을 넘어 출발 거부");
+                    foreach (var rock in heavy) { g.loot.Remove(rock.id); Object.DestroyImmediate(rock.gameObject); }
+                }
                 g.Request(new Req(Req.Lever));
-                if (g.phase != Phase.Leaving) { Fail("레버가 작동하지 않음"); return; }
+                if (g.phase != Phase.Leaving) { Fail("레버가 작동하지 않음: " + g.banner); return; }
                 step++; break;
             case 8:
                 if (Wait(3.5)) return;
@@ -787,6 +798,19 @@ public static class Setup
         cam.transform.SetPositionAndRotation(new Vector3(0, 1.6f, -9.5f), Quaternion.Euler(4, 0, 0));
         cam.fieldOfView = 50; cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.6f, 0.7f, 0.8f);
         Shot(cam, "portrait", 1600, 520);
+        // 용병: 종족마다 1P~4P 옷 색으로 한 명씩
+        foreach (var old in Object.FindObjectsByType<Transform>(FindObjectsSortMode.None)) if (old && old.name == "견본") Object.DestroyImmediate(old.gameObject);
+        int n = 0;
+        for (int race = 0; race < Ledger.Races.Length; race++)
+            for (int seat = 0; seat < 4; seat++, n++)
+            {
+                var holder = new GameObject("견본").transform;
+                holder.position = new Vector3(n * 1.05f - 7.9f, 0, 0);
+                holder.rotation = Quaternion.Euler(0, seat == 3 ? 150f : 180f, 0);
+                var p = new Puppet(holder, Merc.StyleFor(Ledger.Races[race], seat));
+                p.Animate(seat == 3 ? 4.8f : 0f, 0.06f); p.Animate(seat == 3 ? 4.8f : 0f, 0.06f);
+            }
+        Shot(cam, "portrait_mercs", 1600, 520);
         Debug.Log("PORTRAIT saved");
     }
 }

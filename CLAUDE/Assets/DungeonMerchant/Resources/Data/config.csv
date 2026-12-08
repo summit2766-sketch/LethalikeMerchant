@@ -61,13 +61,17 @@ trap.trigger_m,0.7,발판을 밟은 것으로 치는 거리
 trap.fuse_sec,0.6,밟고 나서 터질 때까지
 trap.radius_m,3,낙석이 덮치는 반경
 # 짐마차와 장물
-wagon.size_mult,0.7,짐칸 가로·세로 배율 (0.7이면 넓이가 절반)
+wagon.size_mult,1,짐칸 가로·세로 배율
+wagon.capacity_kg,60,짐칸에 실을 수 있는 무게. 넘으면 출발하지 못한다
 item.size_mult,1.4,모든 장물 크기 배율
 # 던전 생성
 dungeon.extra_door_pct,10,맞붙어 있지만 이어지지 않은 방 사이에 문이 더 날 확률
 dungeon.door_pct,70,통로에 문짝이 달릴 확률
 dungeon.door_open_pct,30,문짝이 처음부터 열려 있을 확률
 dungeon.extra_item_spots_per_room,3,방마다 바닥에 더 두는 장물 자리 수
+dungeon.furniture_fill_pct,60,벽 자리 가운데 가구를 놓는 비율
+dungeon.clutter_per_cell,2.5,칸마다 바닥에 흩어 놓는 잡동사니 수
+dungeon.wall_decor_pct,35,벽 자리 위쪽에 깃발·쇠고랑 같은 장식을 거는 비율
 dungeon.chest_items_min,1,상자 하나에서 나오는 장물 최소
 dungeon.chest_items_max,3,상자 하나에서 나오는 장물 최대
 dungeon.body_items_min,1,시체 하나에서 나오는 유품 최소

@@ -373,13 +373,18 @@ public static class World
 
     // ───────── 은신처 ─────────
 
-    public static int HideAt(Vector3 feet, bool crouched, bool prone = false)
+    /// 은신처 틈의 높이보다 몸이 낮으면 숨은 것이다. 키 작은 종족은 서서도 들어가는 곳이 있다.
+    public static int HideAt(Vector3 feet, float bodyHeight)
     {
         int i = HideZone(feet);
         if (i < 0) return -1;
         var h = Hides[i];
-        bool posed = h.need == 0 || prone || (h.need == 1 && crouched);
-        return posed && (!h.door || !h.door.open) ? i : -1;
+        return bodyHeight <= h.box.size.y + 0.02f && (!h.door || !h.door.open) ? i : -1;
+    }
+
+    public static int HideAt(Vector3 feet, bool crouched, bool prone = false)
+    {
+        return HideAt(feet, prone ? Merc.ProneHeight : crouched ? Merc.CrouchHeight : Merc.StandHeight);
     }
 
     /// 자세나 문과 상관없이, 발이 어느 은신처 자리에 들어와 있는지.
@@ -679,8 +684,10 @@ public static class World
             var center = Entrance + new Vector3((rc.center.x - GW / 2 - 0.5f) * Cell, 0, rc.center.y * Cell);
             if (rc.width >= 3 && rc.height >= 3)
             {
-                Skin(Box(dungeon, "기둥", center + Vector3.up * h / 2, new Vector3(0.7f, h, 0.7f), Color.gray), TBlock, zoneTint[zoneOf[i]]);
-                center += new Vector3(1.1f, 0, 1.1f);
+                Centerpiece(center, h, zoneTint[zoneOf[i]], r);
+                for (int x = rc.xMin; x < rc.xMax; x++) for (int z = rc.yMin; z < rc.yMax; z++)
+                    if (Vector3.Distance(CellCenter(x, z), center) < 1.9f) used.Add(new Vector2Int(x, z));
+                center += new Vector3(1.6f, 0, 1.6f);
             }
             PatrolPoints.Add(center);
             LootSpots.Add(center + new Vector3(-0.7f, 0.3f, -0.5f));
@@ -707,10 +714,25 @@ public static class World
             Nooks.Add(new Spot { pos = s.pos + q * new Vector3(0, 0, 0.5f), yaw = s.yaw });
         }
         for (int i = 0; i < (rects.Count + 1) / 2 && Pop(out var s); i++) { int pick = r.Next(3); if (pick == 0) LeanTo(s); else if (pick == 1) Wardrobe(s); else Loft(s); }
-        for (int i = 0; i < rects.Count && Pop(out var s); i++)   // 장식은 방 수만큼만
+        // 남은 벽 자리를 가구로 채운다. 탁자·침대·수레 밑과 벽걸이 천 뒤는 숨을 수 있다.
+        int left = 0; for (int i = next; i < slots.Count; i++) if (Free(slots[i])) left++;
+        for (int i = left * Data.I("dungeon.furniture_fill_pct") / 100; i > 0 && Pop(out var s); i--)
         {
-            double roll = r.NextDouble();
-            if (roll < 0.3) Shelf(s); else if (roll < 0.55) Crates(s, r); else if (roll < 0.8) Barrels(s, r); else Bones(s, r);
+            int roll = r.Next(100);
+            if (roll < 12) Shelf(s); else if (roll < 24) Crates(s, r); else if (roll < 36) Barrels(s, r); else if (roll < 44) Bones(s, r);
+            else if (roll < 56) Table(s); else if (roll < 66) Bed(s, r); else if (roll < 74) Cart(s); else if (roll < 82) Curtain(s, r);
+            else if (roll < 89) Rack(s, r); else if (roll < 95) Sacks(s, r); else Rubble(s, r);
+        }
+        foreach (var s in slots) if (r.Next(100) < Data.I("dungeon.wall_decor_pct")) WallDecor(s, r);
+        float perCell = Data.F("dungeon.clutter_per_cell");
+        for (int x = 0; x < GW; x++) for (int z = 0; z < GD; z++)
+        {
+            if (kind[x, z] == 0 || hole[x, z]) continue;
+            var c = CellCenter(x, z); bool room = kind[x, z] >= 2;
+            int count = (int)perCell + (r.NextDouble() < perCell - (int)perCell ? 1 : 0);
+            for (int n = room ? count : count / 2; n > 0; n--)
+                Clutter(c + new Vector3((float)r.NextDouble() * 2.2f - 1.1f, 0, (float)r.NextDouble() * 2.2f - 1.1f), r);
+            if (room && r.Next(100) < 45) Hanging(c + new Vector3((float)r.NextDouble() * 2.0f - 1.0f, 0, (float)r.NextDouble() * 2.0f - 1.0f), zoneH[kind[x, z] - 2], r);
         }
         for (int i = 0; i < chests && i < ChestSpots.Count; i++) Chests.Add(Chest.Create(dungeon, i, ChestSpots[i].pos, ChestSpots[i].yaw));
 
@@ -752,6 +774,8 @@ public static class World
         }
 
         plain.RemoveAll(cell => bodyCells.Contains(cell));
+        var open = plain.FindAll(cell => !used.Contains(cell));   // 가구 밑에 발판이 깔리지 않게
+        if (open.Count >= mines) plain = open;
         Shuffle(plain, r);
         for (int i = 0; i < mines && i < plain.Count && i < 32; i++)
         {
@@ -805,8 +829,197 @@ public static class World
         Place(s, new Vector3(0, 0.80f, 0.55f), new Vector3(1.5f, 0.08f, 0.8f), wood);
         foreach (float x in new[] { -0.65f, 0.65f }) foreach (float z in new[] { 0.25f, 0.85f })
             Place(s, new Vector3(x, 0.38f, z), new Vector3(0.1f, 0.76f, 0.1f), wood, false);
-        Place(s, new Vector3(0, 0.38f, 0.55f), new Vector3(1.3f, 0.76f, 0.6f), wood, true).GetComponent<Renderer>().enabled = false;   // 다리 사이로 지나가지 못하게
+        AddHide(s, new Vector3(0, 0.38f, 0.55f), new Vector3(1.4f, 0.76f, 0.8f), new Vector3(0, 0.6f, 1.5f), 2);   // 탁자 밑에 엎드려 숨는다
         LootSpots.Add(s.pos + Quaternion.Euler(0, s.yaw, 0) * new Vector3(0, 1.05f, 0.55f));
+    }
+
+    /// 침대. 밑으로 기어 들어가 숨는다.
+    private static void Bed(Spot s, System.Random r)
+    {
+        var wood = new Color(0.34f, 0.24f, 0.15f); var sheet = new Color(0.62f, 0.58f, 0.48f);
+        Place(s, new Vector3(0, 0.80f, 0.58f), new Vector3(1.9f, 0.16f, 0.95f), wood);
+        Place(s, new Vector3(0.05f, 0.92f, 0.58f), new Vector3(1.6f, 0.1f, 0.85f), r.Next(2) == 0 ? new Color(0.45f, 0.20f, 0.18f) : new Color(0.25f, 0.32f, 0.42f), false);   // 이불
+        Place(s, new Vector3(-0.72f, 0.94f, 0.58f), new Vector3(0.36f, 0.12f, 0.6f), sheet, false);   // 베개
+        Place(s, new Vector3(-0.97f, 0.75f, 0.58f), new Vector3(0.06f, 1.5f, 0.95f), wood, false);    // 머리판
+        foreach (float x in new[] { -0.9f, 0.9f }) foreach (float z in new[] { 0.16f, 1.0f })
+            Place(s, new Vector3(x, 0.36f, z), new Vector3(0.1f, 0.72f, 0.1f), wood, false);
+        AddHide(s, new Vector3(0, 0.36f, 0.58f), new Vector3(1.8f, 0.72f, 0.9f), new Vector3(0, 0.6f, 1.6f), 2);
+    }
+
+    /// 손수레. 밑으로 기어 들어가 숨는다.
+    private static void Cart(Spot s)
+    {
+        var wood = new Color(0.40f, 0.29f, 0.17f); var dark = new Color(0.22f, 0.16f, 0.10f);
+        Place(s, new Vector3(0, 0.86f, 0.70f), new Vector3(1.7f, 0.1f, 1.0f), wood);
+        foreach (float z in new[] { 0.22f, 1.18f }) Place(s, new Vector3(0, 1.06f, z), new Vector3(1.7f, 0.3f, 0.06f), wood * 0.85f, false);
+        foreach (float x in new[] { -0.84f, 0.84f }) Place(s, new Vector3(x, 1.06f, 0.70f), new Vector3(0.06f, 0.3f, 1.0f), wood * 0.85f, false);
+        foreach (float z in new[] { 0.12f, 1.28f })
+        {
+            var wheel = Place(s, new Vector3(-0.2f, 0.42f, z), new Vector3(0.84f, 0.05f, 0.84f), dark, false, PrimitiveType.Cylinder);
+            wheel.transform.Rotate(90, 0, 0);
+        }
+        Place(s, new Vector3(0.82f, 0.40f, 0.70f), new Vector3(0.1f, 0.8f, 0.1f), dark, false);   // 받침 다리
+        Place(s, new Vector3(1.25f, 0.95f, 0.70f), new Vector3(0.9f, 0.07f, 0.07f), dark, false); // 손잡이
+        Place(s, new Vector3(-0.3f, 1.12f, 0.70f), new Vector3(0.6f, 0.42f, 0.5f), new Color(0.55f, 0.48f, 0.34f), false);   // 자루
+        Place(s, new Vector3(0.4f, 1.06f, 0.62f), new Vector3(0.45f, 0.3f, 0.45f), wood * 1.1f, false);
+        AddHide(s, new Vector3(0, 0.40f, 0.70f), new Vector3(1.6f, 0.80f, 0.9f), new Vector3(0, 0.6f, 1.7f), 2);
+    }
+
+    /// 벽걸이 천. 뒤로 들어가 서 있으면 안 보인다.
+    private static void Curtain(Spot s, System.Random r)
+    {
+        var cloth = r.Next(2) == 0 ? new Color(0.50f, 0.20f, 0.18f) : new Color(0.24f, 0.30f, 0.44f); var q = Quaternion.Euler(0, s.yaw, 0);
+        Place(s, new Vector3(0, 2.25f, 0.62f), new Vector3(2.0f, 0.07f, 0.07f), new Color(0.25f, 0.18f, 0.12f), false);
+        foreach (float x in new[] { -0.95f, 0.95f }) Place(s, new Vector3(x, 2.25f, 0.38f), new Vector3(0.07f, 0.07f, 0.5f), new Color(0.25f, 0.18f, 0.12f), false);
+        for (int i = 0; i < 4; i++)
+            Skin(Place(s, new Vector3(-0.69f + i * 0.46f, 1.2f - (i % 2) * 0.05f, 0.62f + (i % 2) * 0.03f), new Vector3(0.44f, 2.05f + (i % 2) * 0.1f, 0.03f), cloth, false), TCloth, cloth);
+        AddHide(s, new Vector3(0, 1.0f, 0.33f), new Vector3(1.8f, 2.0f, 0.55f), new Vector3(0, 1.2f, 1.3f), 0);
+        noWalk.Add(new NavMeshBuildSource { shape = NavMeshBuildSourceShape.Box, size = new Vector3(2.0f, 2.2f, 0.7f), transform = Matrix4x4.TRS(s.pos + q * new Vector3(0, 1.1f, 0.35f), q, Vector3.one), area = 1 });
+    }
+
+    /// 무기 걸이. 장식이다.
+    private static void Rack(Spot s, System.Random r)
+    {
+        var wood = new Color(0.30f, 0.21f, 0.13f); var iron = new Color(0.45f, 0.46f, 0.50f);
+        Place(s, new Vector3(0, 0.9f, 0.22f), new Vector3(1.6f, 1.8f, 0.2f), wood, true).GetComponent<Renderer>().enabled = false;
+        foreach (float y in new[] { 0.5f, 1.5f }) Place(s, new Vector3(0, y, 0.2f), new Vector3(1.6f, 0.1f, 0.14f), wood, false);
+        for (int i = 0; i < 4; i++)
+        {
+            if (r.Next(4) == 0) continue;
+            float x = -0.6f + i * 0.4f;
+            Place(s, new Vector3(x, 1.05f, 0.3f), new Vector3(0.05f, 1.9f, 0.05f), wood * 1.3f, false);
+            Place(s, new Vector3(x, 2.08f, 0.3f), new Vector3(0.1f, 0.26f, 0.03f), iron, false);
+        }
+    }
+
+    /// 자루 더미. 장식이다.
+    private static void Sacks(Spot s, System.Random r)
+    {
+        var sack = new Color(0.52f, 0.45f, 0.30f);
+        Place(s, new Vector3(-0.35f, 0.3f, 0.5f), new Vector3(0.8f, 0.6f, 0.6f), sack).transform.Rotate(0, r.Next(-15, 15), 0);
+        Place(s, new Vector3(0.45f, 0.26f, 0.55f), new Vector3(0.7f, 0.52f, 0.6f), sack * 0.9f).transform.Rotate(0, r.Next(-15, 15), 0);
+        Place(s, new Vector3(0.0f, 0.78f, 0.48f), new Vector3(0.7f, 0.4f, 0.55f), sack * 1.08f, false).transform.Rotate(0, r.Next(-20, 20), 8);
+    }
+
+    /// 무너진 돌무더기. 장식이다.
+    private static void Rubble(Spot s, System.Random r)
+    {
+        var rock = new Color(0.34f, 0.33f, 0.32f);
+        Skin(Place(s, new Vector3(0, 0.3f, 0.5f), new Vector3(1.3f, 0.6f, 0.8f), rock), TRock, Color.gray).transform.Rotate(0, r.Next(-20, 20), 0);
+        for (int i = 0; i < 5; i++)
+        {
+            float size = 0.2f + (float)r.NextDouble() * 0.35f;
+            var go = Place(s, new Vector3((float)r.NextDouble() * 1.8f - 0.9f, size * 0.4f + (i < 2 ? 0.55f : 0f), 0.3f + (float)r.NextDouble() * 1.0f), Vector3.one * size, rock * (0.8f + (float)r.NextDouble() * 0.4f), false);
+            go.transform.Rotate(r.Next(40), r.Next(90), r.Next(40));
+        }
+    }
+
+    /// 방 한가운데 놓는 것: 기둥, 긴 식탁(밑에 숨을 수 있다), 석상, 모닥불 자리.
+    private static void Centerpiece(Vector3 center, float h, Color tint, System.Random r)
+    {
+        int roll = r.Next(100);
+        var s = new Spot { pos = center, yaw = r.Next(2) * 90 };
+        if (roll < 35) { Skin(Box(dungeon, "기둥", center + Vector3.up * h / 2, new Vector3(0.7f, h, 0.7f), Color.gray), TBlock, tint); return; }
+        if (roll < 70)
+        {
+            var wood = new Color(0.36f, 0.26f, 0.16f);
+            Place(s, new Vector3(0, 0.84f, 0), new Vector3(2.4f, 0.08f, 1.0f), wood);
+            foreach (float x in new[] { -1.1f, 1.1f }) foreach (float z in new[] { -0.4f, 0.4f }) Place(s, new Vector3(x, 0.40f, z), new Vector3(0.1f, 0.8f, 0.1f), wood, false);
+            foreach (float z in new[] { -0.85f, 0.85f })
+            {
+                Place(s, new Vector3(0, 0.45f, z), new Vector3(2.2f, 0.08f, 0.34f), wood * 0.9f);
+                foreach (float x in new[] { -1.0f, 1.0f }) Place(s, new Vector3(x, 0.2f, z), new Vector3(0.08f, 0.4f, 0.3f), wood * 0.9f, false);
+            }
+            Place(s, new Vector3(0.5f, 0.93f, 0.1f), new Vector3(0.3f, 0.06f, 0.3f), new Color(0.5f, 0.5f, 0.52f), false);    // 접시
+            Place(s, new Vector3(-0.6f, 0.98f, -0.15f), new Vector3(0.12f, 0.2f, 0.12f), new Color(0.45f, 0.32f, 0.2f), false);   // 잔
+            AddHide(s, new Vector3(0, 0.40f, 0), new Vector3(2.3f, 0.80f, 0.9f), new Vector3(1.9f, 0.6f, 0), 2);
+            LootSpots.Add(center + Vector3.up * 1.1f);
+            var tq = Quaternion.Euler(0, s.yaw, 0);
+            noWalk.Add(new NavMeshBuildSource { shape = NavMeshBuildSourceShape.Box, size = new Vector3(2.6f, 0.8f, 2.2f), transform = Matrix4x4.TRS(center + Vector3.up * 0.9f, tq, Vector3.one), area = 1 });
+            return;
+        }
+        if (roll < 85)
+        {
+            Skin(Box(dungeon, "석상 받침", center + Vector3.up * 0.3f, new Vector3(1.1f, 0.6f, 1.1f), Color.gray), TBlock, tint);
+            var stone = new Color(0.42f, 0.43f, 0.42f);
+            Box(dungeon, "석상", center + Vector3.up * 1.25f, new Vector3(0.55f, 1.3f, 0.4f), stone);
+            Box(dungeon, "석상 머리", center + Vector3.up * 2.1f, new Vector3(0.36f, 0.4f, 0.36f), stone, false);
+            Tilt(Box(dungeon, "석상 팔", center + new Vector3(0.42f, 1.55f, 0.15f), new Vector3(0.16f, 0.8f, 0.16f), stone, false), 40, s.yaw, 0);
+            return;
+        }
+        var ash = new Color(0.12f, 0.11f, 0.10f);
+        Shape(PrimitiveType.Cylinder, dungeon, "모닥불 자리", center + Vector3.up * 0.03f, new Vector3(1.3f, 0.03f, 1.3f), ash, false);
+        for (int i = 0; i < 8; i++)
+        {
+            var at = center + Quaternion.Euler(0, i * 45, 0) * Vector3.forward * 0.7f;
+            Skin(Box(dungeon, "모닥불 돌", at + Vector3.up * 0.12f, new Vector3(0.3f, 0.24f, 0.26f), Color.gray), TRock, Color.gray).transform.Rotate(0, i * 45 + r.Next(30), 0);
+        }
+        for (int i = 0; i < 3; i++) Tilt(Box(dungeon, "타다 만 장작", center + Vector3.up * 0.1f, new Vector3(0.1f, 0.1f, 0.8f), new Color(0.2f, 0.13f, 0.08f), false), 0, i * 60 + r.Next(20), 8);
+        Box(dungeon, "통나무 걸상", center + Quaternion.Euler(0, s.yaw + 30, 0) * Vector3.forward * 1.5f + Vector3.up * 0.2f, new Vector3(1.2f, 0.4f, 0.4f), new Color(0.33f, 0.24f, 0.15f)).transform.Rotate(0, s.yaw + 120, 0);
+    }
+
+    /// 바닥에 흩어진 잡동사니. 밟고 지나간다.
+    private static void Clutter(Vector3 at, System.Random r)
+    {
+        int roll = r.Next(100); float turn = r.Next(360);
+        if (roll < 30)
+            for (int i = 0; i < 3; i++)
+            {
+                float size = 0.08f + (float)r.NextDouble() * 0.14f;
+                Tilt(Box(dungeon, "돌조각", at + new Vector3((float)r.NextDouble() * 0.6f - 0.3f, size * 0.4f, (float)r.NextDouble() * 0.6f - 0.3f), Vector3.one * size, new Color(0.30f, 0.29f, 0.28f), false), r.Next(40), r.Next(90), r.Next(40));
+            }
+        else if (roll < 48) Tilt(Box(dungeon, "뼈", at + Vector3.up * 0.04f, new Vector3(0.07f, 0.07f, 0.42f), new Color(0.78f, 0.76f, 0.66f), false), 0, turn, 0);
+        else if (roll < 62) Tilt(Box(dungeon, "부러진 널", at + Vector3.up * 0.03f, new Vector3(0.18f, 0.05f, 0.5f + (float)r.NextDouble() * 0.6f), new Color(0.33f, 0.24f, 0.15f), false), 0, turn, 0);
+        else if (roll < 76) Tilt(Box(dungeon, "물웅덩이", at + Vector3.up * 0.012f, new Vector3(0.6f + (float)r.NextDouble() * 0.7f, 0.01f, 0.5f + (float)r.NextDouble() * 0.5f), new Color(0.06f, 0.08f, 0.10f), false), 0, turn, 0);
+        else if (roll < 88) Tilt(Box(dungeon, "이끼", at + Vector3.up * 0.014f, new Vector3(0.5f + (float)r.NextDouble() * 0.6f, 0.012f, 0.4f + (float)r.NextDouble() * 0.5f), new Color(0.16f, 0.24f, 0.13f), false), 0, turn, 0);
+        else
+            for (int i = 0; i < 3; i++)
+            {
+                var p = at + new Vector3((float)r.NextDouble() * 0.4f - 0.2f, 0, (float)r.NextDouble() * 0.4f - 0.2f); float tall = 0.08f + (float)r.NextDouble() * 0.12f;
+                Box(dungeon, "버섯 대", p + Vector3.up * tall / 2, new Vector3(0.04f, tall, 0.04f), new Color(0.80f, 0.76f, 0.66f), false);
+                Box(dungeon, "버섯 갓", p + Vector3.up * tall, new Vector3(0.14f, 0.05f, 0.14f), new Color(0.62f, 0.42f, 0.30f), false);
+            }
+    }
+
+    /// 천장에 매달린 것.
+    private static void Hanging(Vector3 at, float ceiling, System.Random r)
+    {
+        if (r.Next(2) == 0)
+        {
+            float len = 0.3f + (float)r.NextDouble() * 0.7f;
+            Skin(Box(dungeon, "종유석", at + Vector3.up * (ceiling - len / 2), new Vector3(0.18f + len * 0.15f, len, 0.18f + len * 0.15f), Color.gray, false), TRock, Color.gray);
+            return;
+        }
+        float chain = 0.6f + (float)r.NextDouble() * 0.9f;
+        Box(dungeon, "쇠사슬", at + Vector3.up * (ceiling - chain / 2), new Vector3(0.05f, chain, 0.05f), new Color(0.25f, 0.25f, 0.27f), false);
+        if (r.Next(2) == 0) Box(dungeon, "쇠고리", at + Vector3.up * (ceiling - chain - 0.1f), new Vector3(0.24f, 0.2f, 0.06f), new Color(0.25f, 0.25f, 0.27f), false);
+    }
+
+    /// 벽 높은 곳에 거는 장식.
+    private static void WallDecor(Spot s, System.Random r)
+    {
+        int roll = r.Next(3);
+        if (roll == 0)
+        {
+            var cloth = new[] { new Color(0.42f, 0.16f, 0.14f), new Color(0.20f, 0.26f, 0.40f), new Color(0.38f, 0.33f, 0.16f) }[r.Next(3)];
+            Skin(Place(s, new Vector3(0, 2.65f, 0.19f), new Vector3(0.7f, 0.95f, 0.03f), cloth, false), TCloth, cloth);
+            Place(s, new Vector3(0, 3.15f, 0.2f), new Vector3(0.86f, 0.06f, 0.06f), new Color(0.25f, 0.18f, 0.12f), false);
+        }
+        else if (roll == 1)
+        {
+            var iron = new Color(0.22f, 0.22f, 0.24f);
+            Place(s, new Vector3(0, 2.75f, 0.2f), new Vector3(0.12f, 0.12f, 0.1f), iron, false);
+            foreach (float x in new[] { -0.22f, 0.22f })
+            {
+                Place(s, new Vector3(x, 2.45f, 0.2f), new Vector3(0.04f, 0.6f, 0.04f), iron, false);
+                Place(s, new Vector3(x, 2.12f, 0.2f), new Vector3(0.16f, 0.1f, 0.1f), iron, false);
+            }
+        }
+        else
+        {
+            Place(s, new Vector3(0, 2.5f, 0.22f), new Vector3(0.1f, 0.1f, 0.24f), new Color(0.22f, 0.22f, 0.24f), false);
+            Place(s, new Vector3(0, 2.68f, 0.32f), new Vector3(0.07f, 0.4f, 0.07f), new Color(0.20f, 0.13f, 0.08f), false);   // 꺼진 횃불
+        }
     }
 
     private static void Shelf(Spot s)

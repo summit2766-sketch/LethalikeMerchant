@@ -483,6 +483,8 @@ public sealed class Game : MonoBehaviour
                 if (Vector3.Distance(m.transform.position, World.WagonPos) > 6f) return;
                 foreach (var other in mercs.Values)
                     if (other.alive && Vector3.Distance(other.transform.position, World.WagonPos) > 9f) { Banner("살아 있는 용병이 모두 마차 곁에 모여야 한다."); return; }
+                float kg = World.Wagon.Load();
+                if (kg > Wagon.Capacity + 0.01f) { Banner("짐이 너무 무겁다 (" + kg.ToString("0.#") + " / " + Wagon.Capacity + "kg). 덜어내야 말이 끈다."); return; }
                 World.Wagon.closed = true;
                 phase = Phase.Leaving; phaseTimer = 2.8f;
                 Banner("경사로를 접는다. 짐칸 밖의 물건은 두고 간다.");

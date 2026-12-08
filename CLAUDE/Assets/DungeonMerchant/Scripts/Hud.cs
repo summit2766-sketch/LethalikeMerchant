@@ -195,10 +195,10 @@ public sealed class Hud : MonoBehaviour
             if (zone >= 0)
             {
                 var hide = World.Hides[zone];
+                float clear = hide.box.size.y + 0.02f;
                 string lack = hide.door && hide.door.open ? "옷장 문을 닫아야 숨는다 · E"
-                    : hide.need == 2 && !me.prone ? "엎드려야 숨는다 · Z"
-                    : hide.need == 1 && !me.crouch && !me.prone ? "웅크려야 숨는다 · C"
-                    : "횃불 빛이 새어 나간다 · 2~4번으로 횃불 넣기";
+                    : me.PoseHeight <= clear ? "횃불 빛이 새어 나간다 · 2~4번으로 횃불 넣기"
+                    : Merc.CrouchHeight * me.Tall <= clear ? "웅크려야 숨는다 · C" : "엎드려야 숨는다 · Z";
                 Shadowed(new Rect(0, H - 150, W, 28), "<color=#ffb060>" + lack + "</color>", center);
             }
         }
@@ -211,9 +211,10 @@ public sealed class Hud : MonoBehaviour
             foreach (var s in World.Stations) WorldText(cam, new Vector3(s.transform.position.x, 3.0f, s.transform.position.z), s.label, 30f, scale);
         else
         {
-            int cargo = 0;
+            int cargo = 0; float kg = World.Wagon.Load();
             foreach (var item in g.loot.Values) if (item.state == Loot.St.World && World.Wagon.Contains(item.transform.position)) cargo++;
-            WorldText(cam, World.WagonPos + Vector3.up * 2.6f, "짐마차 · " + cargo + "점", 25f, scale);
+            string load = kg > Wagon.Capacity + 0.01f ? "<color=#ff8060>" + kg.ToString("0.#") + " / " + Wagon.Capacity + "kg 초과</color>" : kg.ToString("0.#") + " / " + Wagon.Capacity + "kg";
+            WorldText(cam, World.WagonPos + Vector3.up * 2.6f, "짐마차 · " + cargo + "점 · " + load, 25f, scale);
             foreach (var f in g.monsters.Values)
             {
                 string mark = f.state == Monster.S.Investigate ? "?" : f.state >= Monster.S.Chase && f.state != Monster.S.Dead ? "!" : null;
@@ -262,7 +263,7 @@ public sealed class Hud : MonoBehaviour
     {
         var l = g.ledger;
         float wide = Panel == Interactable.Shop ? 760f : 600f;
-        var box = new Rect(W / 2 - wide / 2, 90, wide, 540);
+        var box = new Rect(W / 2 - wide / 2, 56, wide, 620);
         Fill(box, new Color(0.05f, 0.05f, 0.06f, 0.92f));
         GUILayout.BeginArea(new Rect(box.x + 24, box.y + 18, box.width - 48, box.height - 36));
         switch (Panel)

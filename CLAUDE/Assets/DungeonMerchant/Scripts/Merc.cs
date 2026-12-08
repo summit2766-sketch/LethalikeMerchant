@@ -29,11 +29,16 @@ public sealed class Merc : MonoBehaviour
     public Ledger.Race Body => Ledger.Races[Game.I.InDungeon && race >= 0 ? race : Ledger.HumanRace];
     public Ledger.Star Rank => Ledger.Stars[Game.I.InDungeon && race >= 0 ? Mathf.Clamp(star, 0, Ledger.Stars.Length - 1) : Mathf.Min(1, Ledger.Stars.Length - 1)];
     public float Tall => Body.height;
+    /// 지금 자세의 키. 은신처 틈에 몸이 들어가는지 볼 때 쓴다.
+    public float PoseHeight => prone ? Mathf.Min(ProneHeight, CrouchHeight * Tall) : (crouch ? CrouchHeight : StandHeight) * Tall;
 
-    private Puppet.Style Style()
+    private Puppet.Style Style() { return StyleFor(Body, Seat); }
+
+    /// 종족의 몸에 자리 번호의 옷 색을 입힌 겉모습.
+    public static Puppet.Style StyleFor(Ledger.Race b, int seat)
     {
-        var b = Body; var st = Puppet.Human;
-        st.height *= b.height; st.bulk *= b.bulk; st.skin = b.skin; st.ears = b.ears; st.nose = b.nose; st.cloth = SeatColors[Seat];
+        var st = Puppet.Human;
+        st.height *= b.height; st.bulk *= b.bulk; st.skin = b.skin; st.ears = b.ears; st.nose = b.nose; st.cloth = SeatColors[Mathf.Clamp(seat, 0, SeatColors.Length - 1)];
         return st;
     }
 
@@ -212,7 +217,7 @@ public sealed class Merc : MonoBehaviour
     private void Update()
     {
         float dt = Time.deltaTime;
-        int hide = alive && !torchLit && Game.I.InDungeon ? World.HideAt(transform.position, crouch, prone) : -1;
+        int hide = alive && !torchLit && Game.I.InDungeon ? World.HideAt(transform.position, PoseHeight) : -1;
         if (hide >= 0 && hideIndex < 0) hideStart = Time.time;
         hideIndex = hide;
         if (swing > 0f) swing -= dt;

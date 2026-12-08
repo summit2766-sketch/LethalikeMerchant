@@ -5,6 +5,7 @@ using UnityEngine;
 public sealed class Wagon : MonoBehaviour
 {
     public const float BedTop = 0.6f, RampLength = 2.2f, FoldSeconds = 1.2f;
+    public static readonly float Capacity = Data.F("wagon.capacity_kg");
     public static readonly float Scale = Data.F("wagon.size_mult"), HalfWidth = 1.2f * Scale, HalfLength = 1.8f * Scale;
     public bool closed;
     private float fold;            // 0 = 내려온 경사로, 1 = 접힌 뒷벽
@@ -55,6 +56,14 @@ public sealed class Wagon : MonoBehaviour
         fold = Mathf.MoveTowards(fold, target, Time.fixedDeltaTime / FoldSeconds);
         // 물리로 밀어 올려야 경사로에 걸친 물건이 짐칸 안으로 밀리거나 튕겨 나간다.
         rampBody.MoveRotation(transform.rotation * Quaternion.Euler(Mathf.Lerp(openAngle, -90f, fold), 0, 0));
+    }
+
+    /// 짐칸에 실린 장물의 무게 합.
+    public float Load()
+    {
+        float kg = 0f;
+        foreach (var l in Game.I.loot.Values) if (l.state == Loot.St.World && Contains(l.transform.position)) kg += l.Info.weight;
+        return kg;
     }
 
     /// 짐칸 난간 안쪽에 놓여 있는가.
