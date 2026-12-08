@@ -1,0 +1,18 @@
+# Unity local and generated files
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Bb]uild/
+[Bb]uilds/
+[Mm]emoryCaptures/
+[Rr]ecordings/
+
+# Editor-generated solution and IDE files
+.vs/
+.idea/
+*.csproj
+*.sln
+*.slnx
+*.user
