@@ -25,7 +25,7 @@ public sealed class Monster : MonoBehaviour
 
     public int id, type, hp; public S state;
     public Vector3 netPos; public float netYaw;
-    private NavMeshAgent agent; private Transform body; private Collider hit;
+    private NavMeshAgent agent; private Collider hit; private Puppet puppet; private Vector3 lastPos; private float pace;
     private Merc target; private Vector3 clue; private float timer, lost, flinch;
 
     public Kind Info => Kinds[type];
@@ -38,15 +38,15 @@ public sealed class Monster : MonoBehaviour
         if (NavMesh.SamplePosition(pos, out var nav, 4f, NavMesh.AllAreas)) pos = nav.position;
         go.transform.position = pos;
         var m = go.AddComponent<Monster>();
-        m.id = id; m.type = type; m.hp = k.hp; m.netPos = pos;
-        var cap = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        m.id = id; m.type = type; m.hp = k.hp; m.netPos = pos; m.lastPos = pos;
+        // 보이는 몸은 인형이고, 검에 맞는 판정만 보이지 않는 캡슐이 맡는다.
+        var cap = new GameObject("판정");
         cap.layer = Layer;
         cap.transform.SetParent(go.transform, false);
-        cap.transform.localPosition = Vector3.up * k.height / 2;
-        cap.transform.localScale = new Vector3(k.width, k.height / 2, k.width);
-        cap.GetComponent<Renderer>().sharedMaterial = World.Mat(k.color);
-        m.body = cap.transform; m.hit = cap.GetComponent<Collider>();
-        World.Box(cap.transform, "눈", pos + new Vector3(0, k.height * 0.85f, k.width * 0.45f), new Vector3(k.width * 0.6f, 0.1f, 0.12f), new Color(1f, 0.85f, 0.3f), false);
+        var shape = cap.AddComponent<CapsuleCollider>();
+        shape.center = Vector3.up * k.height / 2; shape.height = k.height; shape.radius = k.width / 2;
+        m.hit = shape;
+        m.puppet = new Puppet(go.transform, type == 0 ? Puppet.Goblin : Puppet.Orc);
         if (Net.IsHost)
         {
             m.agent = go.AddComponent<NavMeshAgent>();
@@ -97,11 +97,10 @@ public sealed class Monster : MonoBehaviour
             transform.SetPositionAndRotation(Vector3.Lerp(transform.position, netPos, k), Quaternion.Euler(0, Mathf.LerpAngle(transform.eulerAngles.y, netYaw, k), 0));
             hit.enabled = state != S.Dead;
         }
-        // 상태를 몸으로 보여 준다: 공격 직전에 몸을 세우고, 죽으면 눕는다.
-        float stretch = state == S.Windup ? 1.18f : 1f;
-        body.localScale = new Vector3(Info.width, Info.height / 2 * stretch, Info.width);
-        body.localRotation = Quaternion.Slerp(body.localRotation, Quaternion.Euler(state == S.Dead ? 90f : 0f, 0, 0), 10f * Time.deltaTime);
-        body.localPosition = Vector3.up * (state == S.Dead ? Info.width / 2 : Info.height / 2 * stretch);
+        // 상태를 몸으로 보여 준다: 공격 직전에 무기 든 팔을 치켜들고, 죽으면 눕는다.
+        var step = transform.position - lastPos; step.y = 0f; lastPos = transform.position;
+        if (Time.deltaTime > 0f) pace = Mathf.Lerp(pace, step.magnitude / Time.deltaTime, 1f - Mathf.Exp(-10f * Time.deltaTime));
+        puppet.Animate(pace, Time.deltaTime, false, state == S.Windup, state == S.Dead);
     }
 
     private void Think()

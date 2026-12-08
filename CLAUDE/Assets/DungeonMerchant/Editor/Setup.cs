@@ -245,4 +245,39 @@ public static class Setup
     }
 
     private static int expected;
+
+    /// 인형 몸의 앞뒤 모습을 그림 파일로 남긴다. 화면 없이 생김새를 확인하는 용도다.
+    public static void Portrait()
+    {
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        World.Box(null, "바닥", new Vector3(0, -0.05f, 0), new Vector3(30, 0.1f, 12), new Color(0.3f, 0.3f, 0.3f));
+        var sun = new GameObject("해").AddComponent<Light>();
+        sun.type = LightType.Directional; sun.transform.rotation = Quaternion.Euler(40, 160, 0);
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(0.5f, 0.5f, 0.5f);
+        var styles = new[] { Puppet.Goblin, Puppet.Orc, Puppet.Human };
+        float[] turns = { 180f, 135f, 0f };   // 정면, 비스듬히, 뒷모습
+        for (int i = 0; i < styles.Length; i++)
+            for (int j = 0; j < turns.Length; j++)
+            {
+                var holder = new GameObject("견본").transform;
+                holder.position = new Vector3((i * 3 + j) * 1.7f - 6.8f, 0, 0);
+                holder.rotation = Quaternion.Euler(0, turns[j], 0);
+                var p = new Puppet(holder, styles[i]);
+                if (i == 2) p.torchProp.SetActive(true);
+                p.Animate(j == 1 ? 4.8f : 0f, 0.06f, false, i == 1 && j == 0);
+                p.Animate(j == 1 ? 4.8f : 0f, 0.06f, false, i == 1 && j == 0);
+            }
+        var cam = new GameObject("카메라").AddComponent<Camera>();
+        cam.transform.SetPositionAndRotation(new Vector3(0, 1.6f, -9.5f), Quaternion.Euler(4, 0, 0));
+        cam.fieldOfView = 50; cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.6f, 0.7f, 0.8f);
+        var rt = new RenderTexture(1600, 520, 24);
+        cam.targetTexture = rt; cam.Render();
+        RenderTexture.active = rt;
+        var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
+        tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0); tex.Apply();
+        Directory.CreateDirectory("Logs");
+        File.WriteAllBytes("Logs/portrait.png", tex.EncodeToPNG());
+        Debug.Log("PORTRAIT saved");
+    }
 }
