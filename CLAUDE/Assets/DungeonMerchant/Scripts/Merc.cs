@@ -7,6 +7,10 @@ public sealed class Merc : MonoBehaviour
 {
     public const int Layer = 8, CorpseLayer = 12, Slots = 4;
     public const float WalkSpeed = 3.2f, SprintSpeed = 5.2f, CrouchSpeed = 1.6f, StandHeight = 1.8f, CrouchHeight = 1.1f;
+    // 밝기. 횃불을 넣으면 DarkSight 거리 안쪽 윤곽만 겨우 보이고 그 너머는 안개에 묻힌다.
+    public const float TorchRange = 9f, TorchPower = 1.45f, TorchFog = 0.095f, DarkSight = 4.5f, DarkFog = 0.3f;
+    private float fogNow = 0.095f;
+    public const float BobScale = 0.7f;   // 걷고 뛸 때 화면 흔들림 세기
     public const float Reach = 2.6f, AdaptSeconds = 2.7f, ShoveCooldown = 1.0f;
 
     public ulong id; public bool isLocal;
@@ -47,16 +51,16 @@ public sealed class Merc : MonoBehaviour
             m.cam = eye.AddComponent<Camera>();
             m.cam.nearClipPlane = 0.05f; m.cam.farClipPlane = 200f; m.cam.fieldOfView = 72f; m.cam.clearFlags = CameraClearFlags.SolidColor;
             eye.AddComponent<AudioListener>();
-            m.torch = NewLight(eye.transform, new Vector3(-0.2f, 0f, 0.1f), flame, 11f, 1.7f, true);
+            m.torch = NewLight(eye.transform, new Vector3(-0.2f, 0f, 0.1f), flame, TorchRange, TorchPower, true);
             m.torchProp = World.Box(eye.transform, "횃불", eye.transform.TransformPoint(-0.32f, -0.22f, 0.5f), new Vector3(0.06f, 0.3f, 0.06f), flame, false);
             m.torchProp.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;   // 제 그림자가 화면을 가리지 않게
             // 횃불을 넣었을 때 가까운 윤곽만 겨우 보이게 하는 약한 빛. 멀수록 어둡다.
-            m.nightEye = NewLight(eye.transform, Vector3.zero, new Color(0.55f, 0.65f, 0.85f), 7f, 0f, false);
+            m.nightEye = NewLight(eye.transform, Vector3.zero, new Color(0.55f, 0.65f, 0.85f), DarkSight, 0f, false);
         }
         else
         {
             m.puppet = new Puppet(go.transform, Puppet.Human);
-            m.torch = NewLight(go.transform, new Vector3(-0.4f, 1.5f, 0.5f), flame, 11f, 1.7f, true);
+            m.torch = NewLight(go.transform, new Vector3(-0.4f, 1.5f, 0.5f), flame, TorchRange, TorchPower, true);
         }
         return m;
     }
@@ -166,11 +170,20 @@ public sealed class Merc : MonoBehaviour
         return basis * Quaternion.Euler(-20f + 70f * Mathf.Sin(t * Mathf.PI), -25f * t, 0f);
     }
 
-    private float Flicker() { return 1.7f * (0.82f + 0.36f * Mathf.PerlinNoise(Time.time * 7f, torchSeed)); }
+    private float Flicker() { return TorchPower * (0.82f + 0.36f * Mathf.PerlinNoise(Time.time * 7f, torchSeed)); }
+
+    // 은신: 은신처 안에서 횃불을 넣고 있어야 한다. 낮은 곳은 웅크려야 한다.
+    private int hideIndex = -1; private float hideStart;
+    public bool Hidden => hideIndex >= 0 && hideIndex < World.Hides.Count;
+    public float HiddenFor => Time.time - hideStart;
+    public Vector3 HideFront => World.Hides[hideIndex].front;
 
     private void Update()
     {
         float dt = Time.deltaTime;
+        int hide = alive && !torchLit && Game.I.InDungeon ? World.HideAt(transform.position, crouch) : -1;
+        if (hide >= 0 && hideIndex < 0) hideStart = Time.time;
+        hideIndex = hide;
         if (swing > 0f) swing -= dt;
         if (hurtFlash > 0f) hurtFlash -= dt;
         if (shoveWait > 0f) shoveWait -= dt;
@@ -270,6 +283,7 @@ public sealed class Merc : MonoBehaviour
         lastBeat = beat;
 
         float sin = Mathf.Sin(bobPhase), stamp = Mathf.Abs(sin);
+        float keep = bobAmount; bobAmount *= BobScale;
         float up = (stamp - 0.5f) * Mathf.Lerp(0.07f, 0.14f, run) * bobAmount;
         float side = sin * Mathf.Lerp(0.025f, 0.06f, run) * bobAmount;
         float roll = -sin * Mathf.Lerp(1.4f, 4.2f, run) * bobAmount;
@@ -281,6 +295,7 @@ public sealed class Merc : MonoBehaviour
         // 손은 화면보다 반 박자 늦게, 반대로 흔들린다.
         float lag = Mathf.Sin(bobPhase - 0.9f);
         handBob = new Vector3(-lag * 0.03f, -Mathf.Abs(lag) * 0.045f - landDip * 0.5f, 0f) * Mathf.Lerp(1f, 2.2f, run) * bobAmount;
+        bobAmount = keep;
     }
 
     /// 쓰러진 직후에는 굴러가는 자기 몸의 눈으로 보고, 그 뒤에는 살아 있는 동료를 따라간다.
@@ -360,7 +375,8 @@ public sealed class Merc : MonoBehaviour
         RenderSettings.ambientLight = dungeon ? new Color(0.008f, 0.008f, 0.012f) : new Color(0.55f, 0.55f, 0.50f);
         cam.backgroundColor = dungeon ? new Color(0.004f, 0.005f, 0.008f) : new Color(0.55f, 0.70f, 0.85f);
         RenderSettings.fog = dungeon;
-        RenderSettings.fogMode = FogMode.Exponential; RenderSettings.fogDensity = 0.07f; RenderSettings.fogColor = new Color(0.004f, 0.005f, 0.008f);
+        fogNow = Mathf.MoveTowards(fogNow, torchLit ? TorchFog : DarkFog, Time.deltaTime * 0.5f);
+        RenderSettings.fogMode = FogMode.Exponential; RenderSettings.fogDensity = fogNow; RenderSettings.fogColor = new Color(0.004f, 0.005f, 0.008f);
         torch.enabled = torchLit;
         torch.intensity = Flicker();
         torchProp.SetActive(torchLit);
@@ -369,7 +385,7 @@ public sealed class Merc : MonoBehaviour
         bool dark = dungeon && !torchLit;
         adapt = Mathf.MoveTowards(adapt, dark ? 1f : 0f, Time.deltaTime / (dark ? AdaptSeconds : 0.3f));
         nightEye.enabled = adapt > 0.01f;
-        nightEye.intensity = 0.45f * adapt;
+        nightEye.intensity = 0.32f * adapt;
     }
 
     public void WriteState(FastBufferWriter w)

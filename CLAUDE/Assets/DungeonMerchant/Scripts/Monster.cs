@@ -88,14 +88,26 @@ public sealed class Monster : MonoBehaviour
         agent.SetDestination(World.PatrolPoints[Random.Range(0, World.PatrolPoints.Count)]);
     }
 
+    public const float FindRange = 2.0f;   // 은신처 앞 이 거리까지 오면 들킨다
+    private Merc sawWho, caught; private float sawTime, caughtUntil;
+
     private bool Sees(Merc m, float range, bool anyAngle, out float dist)
     {
         var eye = transform.position + Vector3.up * Info.height * 0.9f;
         var to = m.Chest - eye; dist = to.magnitude;
         if (dist > range) return false;
         to.y = 0f;
+        if (m.Hidden)
+        {
+            // 숨는 순간을 지켜봤거나 코앞까지 와야 찾아낸다.
+            if (m.HiddenFor < 0.6f && sawWho == m && Time.time - sawTime < 0.6f) { caught = m; caughtUntil = Time.time + 8f; }
+            if (dist > FindRange && !(caught == m && Time.time < caughtUntil)) return false;
+            return !Physics.Linecast(eye, m.HideFront, World.SolidMask, QueryTriggerInteraction.Ignore);
+        }
         if (!anyAngle && Vector3.Angle(transform.forward, to) > ViewHalfAngle) return false;
-        return !Physics.Linecast(eye, m.Chest, World.SolidMask, QueryTriggerInteraction.Ignore);
+        if (Physics.Linecast(eye, m.Chest, World.SolidMask, QueryTriggerInteraction.Ignore)) return false;
+        sawWho = m; sawTime = Time.time;
+        return true;
     }
 
     private void Wake(Merc by)
@@ -130,6 +142,14 @@ public sealed class Monster : MonoBehaviour
     }
 
     /// 밀치기. 가벼운 놈은 밀려나 잠깐 허우적대고, 오크는 버틴다.
+    /// 큰 소리가 난 곳으로 몰려간다. 자던 놈도 깬다. 상자인 척하는 놈은 꿈쩍도 안 한다.
+    public void Alarm(Vector3 at)
+    {
+        if (type == Mimic || state == S.Dead || state == S.Chase || state == S.Windup || state == S.Recover) return;
+        if (agent && agent.isOnNavMesh) agent.isStopped = false;
+        clue = at; state = S.Investigate; timer = 6f;
+    }
+
     public void Knock(Vector3 dir, Merc by)
     {
         if (state == S.Dead) return;

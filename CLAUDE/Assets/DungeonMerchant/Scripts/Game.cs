@@ -203,7 +203,7 @@ public sealed class Game : MonoBehaviour
         ClearExpedition();
 
         mapSeed = rng.Next(1, int.MaxValue);
-        World.BuildDungeon(mapSeed, quest.rooms, quest.chests, quest.mines, quest.pits);
+        World.BuildDungeon(mapSeed, quest.rooms, quest.chests, quest.bodies, quest.mines, quest.pits);
 
         var spots = new List<Vector3>(World.LootSpots);
         nextLootId = 0;
@@ -279,8 +279,8 @@ public sealed class Game : MonoBehaviour
     /// 날려 보내는 힘. 맞는 쪽 화면에서 실제로 밀려난다.
     public void Push(Merc m, Vector3 v) { m.SetPush((byte)(m.pushSerial + 1), v); }
 
-    /// 폭발. 사람은 날아가고, 적도 다치고, 장물은 흩어지거나 깨지고, 가까운 문은 열린다.
-    public void Explode(Vector3 pos)
+    /// 낙석. 밑에 있던 사람과 적은 깔리고, 깨지는 장물은 박살 난다.
+    public void Rockfall(Vector3 pos)
     {
         foreach (var m in mercs.Values)
         {
@@ -288,17 +288,32 @@ public sealed class Game : MonoBehaviour
             float d = Vector3.Distance(m.Chest, pos);
             if (d > Mine.Radius) continue;
             float k = d / Mine.Radius; var away = (m.Chest - pos).normalized; away.y = 0f;
-            DamageMerc(m, Mathf.RoundToInt(Mathf.Lerp(9f, 2f, k)), away * Mathf.Lerp(13f, 5f, k) + Vector3.up * 6f);
+            DamageMerc(m, Mathf.RoundToInt(Mathf.Lerp(9f, 3f, k)), away * Mathf.Lerp(3f, 6f, k) + Vector3.up * 1.5f);
         }
-        foreach (var f in monsters.Values) if (Vector3.Distance(f.transform.position, pos) < 4f) f.Hurt(6, null);
+        foreach (var f in monsters.Values) if (Vector3.Distance(f.transform.position, pos) < Mine.Radius) f.Hurt(6, null);
         var near = new List<Loot>();
-        foreach (var l in loot.Values) if (l.state == Loot.St.World && Vector3.Distance(l.transform.position, pos) < 5f) near.Add(l);
+        foreach (var l in loot.Values) if (l.state == Loot.St.World && Vector3.Distance(l.transform.position, pos) < Mine.Radius) near.Add(l);
         foreach (var l in near)
         {
-            l.body.AddExplosionForce(9f, pos, 5f, 0.8f, ForceMode.VelocityChange);
-            if (l.Info.fragile) DamageLoot(l, Mathf.RoundToInt(Mathf.Lerp(120f, 30f, Vector3.Distance(l.transform.position, pos) / 5f)));
+            l.body.AddExplosionForce(3f, pos, Mine.Radius, 0.2f, ForceMode.VelocityChange);
+            if (l.Info.fragile) DamageLoot(l, Mathf.RoundToInt(Mathf.Lerp(120f, 40f, Vector3.Distance(l.transform.position, pos) / Mine.Radius)));
         }
-        foreach (var d in World.Doors) if (Vector3.Distance(d.Center, pos) < 3.5f) d.Set(true, pos);
+    }
+
+    /// 통나무 함정. 크게 다치진 않지만 멀리 날아간다. 그 끝에 뭐가 있는지는 운이다.
+    public void LogSwing(Vector3 pos, Vector3 dir)
+    {
+        foreach (var m in mercs.Values)
+            if (m.alive && Vector3.Distance(m.transform.position, pos) < 1.8f) DamageMerc(m, 1, dir * 15f + Vector3.up * 5.5f);
+        foreach (var f in monsters.Values) if (f.IsAwake && Vector3.Distance(f.transform.position, pos) < 1.8f) f.Knock(dir, null);
+        foreach (var l in loot.Values) if (l.state == Loot.St.World && Vector3.Distance(l.transform.position, pos) < 1.8f) l.body.AddForce(dir * 8f + Vector3.up * 3f, ForceMode.VelocityChange);
+    }
+
+    /// 종 함정. 아무도 다치지 않지만 굴 안의 적이 전부 이리로 온다.
+    public void Bell(Vector3 pos)
+    {
+        foreach (var f in monsters.Values) f.Alarm(pos);
+        Banner("종이 울렸다. 뭔가 몰려온다.");
     }
 
     /// 깨지는 장물이 충격을 받았다. 상태가 0이 되면 박살 난다.
@@ -416,9 +431,17 @@ public sealed class Game : MonoBehaviour
                 var chest = World.Chests[r.a];
                 if (chest.opened || Vector3.Distance(chest.transform.position, m.transform.position) > 4f) return;
                 chest.opened = true;
-                for (int n = rng.Next(1, 3); n > 0; n--)
+                for (int n = chest.body ? rng.Next(1, 4) : rng.Next(1, 3); n > 0; n--)
                 {
                     double roll = rng.NextDouble();
+                    if (chest.body)
+                    {
+                        // 모험가의 유품: 주머니, 반지, 가끔은 아직 쓸 만한 검
+                        int relic = roll < 0.30 ? Loot.Purse : roll < 0.50 ? Loot.Ring : roll < 0.65 ? Loot.Candle : roll < 0.80 ? Loot.Goblet : Loot.Sword;
+                        float turn = (float)rng.NextDouble() * 360f;
+                        SpawnLoot(relic, chest.transform.position + Vector3.up * 0.6f, Quaternion.Euler(0, turn, 0) * Vector3.forward * 1.3f + Vector3.up * 2.8f);
+                        continue;
+                    }
                     int kind = roll < 0.35 ? Loot.Purse : roll < 0.60 ? Loot.Goblet : roll < 0.80 ? Loot.Ring : Loot.Candle;
                     var toss = chest.transform.forward * 1.6f + Vector3.up * 3.2f + chest.transform.right * (float)(rng.NextDouble() - 0.5) * 2f;
                     SpawnLoot(kind, chest.transform.position + Vector3.up * 0.75f, toss);
@@ -463,7 +486,7 @@ public sealed class Game : MonoBehaviour
         w.WriteValueSafe((byte)phase); w.WriteValueSafe(serial);
         var quest = Ledger.Quests[Mathf.Max(0, ledger.quest)];
         w.WriteValueSafe(mapSeed);
-        w.WriteValueSafe((byte)quest.rooms); w.WriteValueSafe((byte)quest.chests); w.WriteValueSafe((byte)quest.mines); w.WriteValueSafe((byte)quest.pits);
+        w.WriteValueSafe((byte)quest.rooms); w.WriteValueSafe((byte)quest.chests); w.WriteValueSafe((byte)quest.bodies); w.WriteValueSafe((byte)quest.mines); w.WriteValueSafe((byte)quest.pits);
         uint doorOpen = 0, doorSide = 0, chestOpen = 0, mineArmed = 0, mineSpent = 0;
         for (int i = 0; i < World.Doors.Count; i++) { if (World.Doors[i].open) doorOpen |= 1u << i; if (World.Doors[i].side > 0) doorSide |= 1u << i; }
         for (int i = 0; i < World.Chests.Count; i++) if (World.Chests[i].opened) chestOpen |= 1u << i;
@@ -511,14 +534,14 @@ public sealed class Game : MonoBehaviour
         joining = false;
         r.ReadValueSafe(out byte ph); r.ReadValueSafe(out int ser);
         r.ReadValueSafe(out int seed);
-        r.ReadValueSafe(out byte qRooms); r.ReadValueSafe(out byte qChests); r.ReadValueSafe(out byte qMines); r.ReadValueSafe(out byte qPits);
+        r.ReadValueSafe(out byte qRooms); r.ReadValueSafe(out byte qChests); r.ReadValueSafe(out byte qBodies); r.ReadValueSafe(out byte qMines); r.ReadValueSafe(out byte qPits);
         r.ReadValueSafe(out uint doorOpen); r.ReadValueSafe(out uint doorSide); r.ReadValueSafe(out uint chestOpen); r.ReadValueSafe(out uint mineArmed); r.ReadValueSafe(out uint mineSpent);
         r.ReadValueSafe(out int bser); r.ReadValueSafe(out string btext);
         r.ReadValueSafe(out bool wagonClosed);
         if (ser != serial) { ClearExpedition(); serial = ser; }
         ledger.Read(r);
         mapSeed = seed;
-        if (seed != 0 && seed != World.BuiltSeed) World.BuildDungeon(seed, qRooms, qChests, qMines, qPits);
+        if (seed != 0 && seed != World.BuiltSeed) World.BuildDungeon(seed, qRooms, qChests, qBodies, qMines, qPits);
         for (int i = 0; i < World.Doors.Count; i++) { World.Doors[i].side = (doorSide & (1u << i)) != 0 ? 1 : -1; World.Doors[i].open = (doorOpen & (1u << i)) != 0; }
         for (int i = 0; i < World.Chests.Count; i++) World.Chests[i].opened = (chestOpen & (1u << i)) != 0;
         for (int i = 0; i < World.Mines.Count; i++) World.Mines[i].state = (byte)((mineSpent & (1u << i)) != 0 ? 2 : (mineArmed & (1u << i)) != 0 ? 1 : 0);

@@ -162,6 +162,9 @@ public sealed class Hud : MonoBehaviour
         }
         else if (me.aimThing) prompt = me.aimThing.prompt;
         if (prompt != null) Shadowed(new Rect(0, H / 2 + 26, W, 28), prompt, center);
+        if (me.Hidden) Shadowed(new Rect(0, H - 150, W, 28), "<color=#7fe0d0>은신 중</color>", center);
+        else if (me.alive && Game.I.InDungeon && World.HideAt(me.transform.position, me.crouch) >= 0)
+            Shadowed(new Rect(0, H - 150, W, 28), "<color=#ffb060>횃불 빛이 새어 나간다 · 2~4번으로 횃불 넣기</color>", center);
     }
 
     private void WorldLabels(Game g, Merc me, float scale)

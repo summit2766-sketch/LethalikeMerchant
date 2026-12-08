@@ -31,7 +31,7 @@ public static class Net
         nm = root.AddComponent<NetworkManager>();
         nm.NetworkConfig = new NetworkConfig
         {
-            NetworkTransport = transport, ProtocolVersion = 2, EnableSceneManagement = false,
+            NetworkTransport = transport, ProtocolVersion = 3, EnableSceneManagement = false,
             ConnectionApproval = true, TickRate = 30, ForceSamePrefabs = false
         };
         bool host = mode == NetMode.Host;

@@ -13,6 +13,7 @@ public static class Setup
 {
     private const string ScenePath = "Assets/DungeonMerchant/Main.unity";
     private const string MatPath = "Assets/DungeonMerchant/Resources/Base.mat";
+    private const string RoughPath = "Assets/DungeonMerchant/Resources/Rough.mat";
     private const string SmokeKey = "DungeonMerchant.Smoke";
 
     static Setup()
@@ -29,6 +30,13 @@ public static class Setup
         {
             // 빌드에도 Standard 셰이더가 들어가도록 재질 하나를 Resources에 둔다.
             AssetDatabase.CreateAsset(new Material(Shader.Find("Standard")), MatPath);
+        }
+        if (!File.Exists(RoughPath))
+        {
+            // 돌 질감용. 요철 표현이 빌드에서 빠지지 않게 미리 켜 둔 재질을 둔다.
+            var rough = new Material(Shader.Find("Standard"));
+            rough.EnableKeyword("_NORMALMAP");
+            AssetDatabase.CreateAsset(rough, RoughPath);
         }
         if (!File.Exists(ScenePath))
         {
@@ -138,11 +146,18 @@ public static class Setup
         log.Add("출발(" + q.name + "): 방 " + World.PatrolPoints.Count + ", 문 " + World.Doors.Count + ", 상자 " + World.Chests.Count + ", 함정 " + World.Mines.Count +
                 ", 장물 " + g.loot.Count + ", 적 " + g.monsters.Count);
         if (World.PatrolPoints.Count < q.rooms - 1) { Fail("방 수가 의뢰보다 많이 모자람"); return false; }
-        if (g.loot.Count != q.loot || g.monsters.Count != foes || World.Chests.Count != q.chests || World.Mines.Count != q.mines) { Fail("장물·적·상자·함정 수가 의뢰와 다름"); return false; }
+        if (g.loot.Count != q.loot || g.monsters.Count != foes || World.Chests.Count != q.chests + q.bodies || World.Mines.Count != q.mines) { Fail("장물·적·상자·함정 수가 의뢰와 다름"); return false; }
         int blocked = 0;
         foreach (var p in World.PatrolPoints) if (!Reachable(p)) blocked++;
         foreach (var item in g.loot.Values) if (!Reachable(item.transform.position)) blocked++;
         foreach (var c in World.Chests) if (!Reachable(c.transform.position + c.transform.forward * 0.8f)) blocked++;
+        foreach (var hd in World.Hides) if (!Reachable(hd.front)) blocked++;
+        int lowHides = 0; foreach (var hd in World.Hides) if (hd.low) lowHides++;
+        log.Add("은신처 " + World.Hides.Count + "곳 (웅크려 들어가는 곳 " + lowHides + ")");
+        if (World.Hides.Count < World.PatrolPoints.Count) { Fail("은신처가 방 수보다 적음"); return false; }
+        foreach (var hd in World.Hides)
+            if (World.HideAt(hd.box.center - Vector3.up * (hd.box.extents.y - 0.05f), true) < 0 || (hd.low && World.HideAt(hd.box.center - Vector3.up * (hd.box.extents.y - 0.05f), false) >= 0))
+            { Fail("은신처 판정이 맞지 않음"); return false; }
         if (blocked > 0)
         {
             log.Add("지도 " + World.Ascii);
@@ -206,7 +221,13 @@ public static class Setup
             case 5:
             {
                 if (Wait(0.4)) return;
-                if (CanDraw) Shot(me.cam, "shot_room_b", 1280, 720);
+                if (CanDraw)
+                {
+                    Shot(me.cam, "shot_room_b", 1280, 720);
+                    var hd = World.Hides[0]; var q = Quaternion.Euler(0, hd.spot.yaw, 0);
+                    me.cam.transform.SetPositionAndRotation(hd.spot.pos + q * new Vector3(0.9f, 1.5f, 2.6f), Quaternion.LookRotation(q * new Vector3(-0.9f, -0.7f, -2.0f)));
+                    Shot(me.cam, "shot_hide", 1280, 720);
+                }
                 // 문
                 var door = World.Doors[0]; bool was = door.open;
                 me.Teleport(door.Center + door.transform.forward * 1.1f + Vector3.up * 0.1f);
@@ -218,6 +239,15 @@ public static class Setup
                 g.Request(new Req(Req.Chest, 0));
                 if (!chest.opened || g.loot.Count <= before) { Fail("상자에서 물건이 나오지 않음"); return; }
                 log.Add("상자를 열어 장물 " + (g.loot.Count - before) + "점이 나옴");
+                // 모험가 시체
+                Chest corpse = null;
+                foreach (var c in World.Chests) if (c.body) { corpse = c; break; }
+                if (!corpse) { Fail("모험가 시체가 없음"); return; }
+                before = g.loot.Count;
+                me.Teleport(corpse.transform.position + new Vector3(0.9f, 0.1f, 0));
+                g.Request(new Req(Req.Chest, corpse.id));
+                if (!corpse.opened || g.loot.Count <= before) { Fail("시체에서 유품이 나오지 않음"); return; }
+                log.Add("시체를 뒤져 유품 " + (g.loot.Count - before) + "점이 나옴");
                 // 미믹
                 Monster mimic = null;
                 foreach (var f in g.monsters.Values) if (f.type == Monster.Mimic) mimic = f;
@@ -291,7 +321,7 @@ public static class Setup
                 if (Wait(Ledger.SaleSeconds + 1.0)) return;
                 log.Add("판매 후 금고 " + l.gold + "G");
                 if (l.gold != expected || l.stock.Count != 0) { Fail("판매 대금이 맞지 않음: " + l.gold + " != " + expected); return; }
-                // 두 번째 원정은 폭발 문양을 밟아 전멸한다.
+                // 두 번째 원정은 낙석 함정을 밟아 전멸한다.
                 if (!Depart(g, 0)) return;
                 step++; break;
             case 10:
@@ -300,8 +330,8 @@ public static class Setup
                 step++; break;
             case 11:
                 if (Wait(1.2)) return;
-                if (World.Mines[0].state != 2 || me.alive) { Fail("폭발 문양을 밟았는데 죽지 않음 (상태 " + World.Mines[0].state + ", 체력 " + me.hp + ")"); return; }
-                log.Add("폭발 문양을 밟아 쓰러짐");
+                if (World.Mines[0].state != 2 || me.alive) { Fail("낙석 함정을 밟았는데 죽지 않음 (상태 " + World.Mines[0].state + ", 체력 " + me.hp + ")"); return; }
+                log.Add("낙석 함정을 밟아 쓰러짐");
                 step++; break;
             case 12:
                 if (Wait(3.5)) return;

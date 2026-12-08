@@ -12,7 +12,7 @@ public sealed class Ledger
     public const int SwordDurability = 12;
 
     public struct Tier { public string name, note; public int cost, hp; public float speed, sprintSeconds; }
-    public struct Quest { public string name, note; public int rooms, loot, chests, goblins, sleepers, orcs, mimics, mines, pits; public float bigChance; }
+    public struct Quest { public string name, note; public int rooms, loot, chests, bodies, goblins, sleepers, orcs, mimics, mines, pits; public float bigChance; }
     public struct Stock { public byte kind, durability, grade; public short price; public float saleTimer; }
 
     // 조정용 숫자는 모두 이 표에 모아 둔다.
@@ -25,9 +25,9 @@ public sealed class Ledger
     public static readonly Quest[] Quests =
     {
         new Quest { name = "굴 외곽 회수", note = "방 6칸 · 고블린 몇 마리 · 함정 적음",
-            rooms = 6, loot = 7,  chests = 2, goblins = 1, sleepers = 1, orcs = 0, mimics = 0, mines = 1, pits = 1, bigChance = 0.25f },
+            rooms = 6, loot = 4,  chests = 2, bodies = 3, goblins = 1, sleepers = 1, orcs = 0, mimics = 0, mines = 2, pits = 1, bigChance = 0.25f },
         new Quest { name = "깊은 굴 회수", note = "방 9칸 · 오크가 돈다 · 함정 많음 · 상자가 수상하다",
-            rooms = 9, loot = 10, chests = 4, goblins = 2, sleepers = 2, orcs = 1, mimics = 1, mines = 3, pits = 2, bigChance = 0.45f },
+            rooms = 9, loot = 6,  chests = 3, bodies = 5, goblins = 2, sleepers = 2, orcs = 1, mimics = 1, mines = 4, pits = 2, bigChance = 0.45f },
     };
     public static readonly string[] GradeNames = { "하품", "보통", "상급" };
     private static readonly int[] GradeChance = { 35, 45, 20 };

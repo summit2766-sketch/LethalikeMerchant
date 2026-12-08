@@ -4,7 +4,7 @@ using UnityEngine;
 /// 소리 파일 없이 코드로 합성한 효과음. 나중에 실제 녹음으로 바꿀 때는 아래 Clip 줄만 갈아 끼우면 된다.
 public sealed class Sfx : MonoBehaviour
 {
-    public static AudioClip Step, Thud, Growl, Screech, Chomp, DoorCreak, Bash, Boom, Beep, Pick, Shatter, Hurt, Coin, Whoosh, Drip, Mutter;
+    public static AudioClip Step, Thud, Growl, Screech, Chomp, DoorCreak, Bash, Boom, Beep, Click, Bell, Pick, Shatter, Hurt, Coin, Whoosh, Drip, Mutter;
     private static AudioClip drone, heart;
     public static float Danger;   // 0~1. 쫓기고 있으면 심장 소리가 커진다.
 
@@ -45,6 +45,8 @@ public sealed class Sfx : MonoBehaviour
         DoorCreak = Clip("door", 0.40f, (t, u) => Mathf.Sign(Mathf.Sin(TAU * Mathf.Lerp(190f, 120f, u) * t)) * (0.5f + 0.5f * Mathf.Sin(TAU * 27f * t)) * 0.35f * (1f - u) + Noise() * Mathf.Exp(-Mathf.Abs(t - 0.34f) * 80f), 0.2f);
         Bash = Clip("bash", 0.25f, (t, u) => (Noise() + Mathf.Sin(TAU * 95f * t)) * Mathf.Exp(-t * 22f), 0.25f);
         Boom = Clip("boom", 1.4f, (t, u) => (Noise() + Mathf.Sin(TAU * 45f * t) * 1.5f) * Mathf.Exp(-t * 4.5f), 0.10f);
+        Click = Clip("click", 0.22f, (t, u) => (Noise() * 0.35f + Mathf.Sin(TAU * 240f * t)) * Mathf.Exp(-t * 45f) + (u > 0.45f ? Mathf.Sin(TAU * 170f * t) * Mathf.Exp(-(t - 0.1f) * 50f) * 0.8f : 0f));
+        Bell = Clip("bell", 2.2f, (t, u) => (Mathf.Sin(TAU * 410f * t) + 0.6f * Mathf.Sin(TAU * 823f * t) + 0.4f * Mathf.Sin(TAU * 1236f * t) + 0.25f * Mathf.Sin(TAU * 1690f * t)) * Mathf.Exp(-t * 2.0f) * 0.45f);
         Beep = Clip("beep", 0.16f, (t, u) => Mathf.Sin(TAU * 1850f * t) * (u < 0.4f || u > 0.6f ? 0.6f : 0f));
         Pick = Clip("pick", 0.09f, (t, u) => Mathf.Sin(TAU * Mathf.Lerp(900f, 1400f, u) * t) * (1f - u) * 0.5f);
         float last = 0f;
