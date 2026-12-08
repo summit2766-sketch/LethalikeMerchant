@@ -8,6 +8,7 @@ using UnityEngine;
 public sealed class Party : MonoBehaviour
 {
     const int Count = 4, Port = 7777;
+    const string Handshake = "v2", Welcome = "w2:";
     const float StandingEye = 1.57f, CrouchEye = 0.91f;
     public int LocalId { get; private set; }
     public bool Authority { get; private set; }
@@ -19,9 +20,15 @@ public sealed class Party : MonoBehaviour
     public Vector3[] Positions { get; } = new Vector3[Count];
     public Quaternion[] Aims { get; } = new Quaternion[Count];
     public float[] EyeHeights { get; } = new float[Count];
+    public bool[] Sprinting { get; } = new bool[Count];
+    public bool InDungeon { get; set; }
+    public float Stamina { get; private set; } = 1;
     public Camera View { get; private set; }
     public Action<int, string, float> OnAction;
     public Action<string> OnSnapshot;
+    public Action<string,int> OnFeedback;
+    public Action<int,Vector3,string> OnWorldSound;
+    public Func<int,bool> LanternAvailable;
     public Action<int> OnJoined, OnLeft;
 
     [Serializable] class Pose
@@ -30,10 +37,12 @@ public sealed class Party : MonoBehaviour
         public Vector3 p;
         public Quaternion q;
         public float h;
-        public bool lit, alive;
+        public bool lit, alive, sprint;
     }
     [Serializable] class Roster { public Pose[] members = new Pose[Count]; public bool[] present; }
     [Serializable] class Command { public int epoch; public string action; public float value; }
+    [Serializable] class Feedback { public string kind; public int hp; }
+    [Serializable] class SoundEvent { public int epoch; public Vector3 at; public string kind; }
 
     readonly PartyWire[] peers = new PartyWire[Count];
     readonly bool[] lit = new bool[Count];
@@ -52,6 +61,8 @@ public sealed class Party : MonoBehaviour
     bool inputEnabled;
     float nextUpdate, connectDeadline, yaw, pitch, fallSpeed;
     int spectating;
+    bool winded;
+    float recoverAt;
 
     public Vector3 Eye(int id) => Positions[id] + Vector3.up * EyeHeights[id];
 
@@ -160,7 +171,7 @@ public sealed class Party : MonoBehaviour
         {
             peers[i]?.Dispose();
             peers[i] = null;
-            Present[i] = Alive[i] = lit[i] = false;
+            Present[i] = Alive[i] = lit[i] = Sprinting[i] = false;
             epochs[i] = 0;
             Aims[i] = Quaternion.identity;
             EyeHeights[i] = StandingEye;
@@ -183,17 +194,19 @@ public sealed class Party : MonoBehaviour
 
     void RemovePeer(int id)
     {
+        bool wasPresent = Present[id];
         peers[id]?.Dispose();
         peers[id] = null;
         Present[id] = Alive[id] = lit[id] = false;
         figures[id].Show(false);
-        OnLeft?.Invoke(id);
+        if (wasPresent) OnLeft?.Invoke(id);
         nextUpdate = 0;
     }
 
     public void Place(int id, Vector3 position)
     {
         Positions[id] = spawns[id] = position;
+        Sprinting[id] = false;
         Aims[id] = Quaternion.identity;
         EyeHeights[id] = StandingEye;
         lit[id] = true;
@@ -201,6 +214,9 @@ public sealed class Party : MonoBehaviour
         lastMove[id] = Time.realtimeSinceStartup;
         if (id == LocalId)
         {
+            Stamina = 1;
+            winded = false;
+            recoverAt = 0;
             walker.enabled = false;
             walker.transform.position = position;
             walker.height = 1.78f;
@@ -236,6 +252,7 @@ public sealed class Party : MonoBehaviour
                 {
                     connecting.EndConnect(connection);
                     server = new PartyWire(connecting.Client, now);
+                    server.Send(Handshake);
                     connecting = null;
                     connection = null;
                 }
@@ -247,6 +264,11 @@ public sealed class Party : MonoBehaviour
                 if (!Connected && now > connectDeadline) throw new IOException("접속 시간 초과");
             }
             if (listener != null && listener.Pending()) Accept(now);
+        }
+        catch (InvalidDataException e)
+        {
+            Lost(e.Message);
+            return;
         }
         catch (Exception e) when (IsNetworkFailure(e))
         {
@@ -272,19 +294,14 @@ public sealed class Party : MonoBehaviour
     void Accept(float now)
     {
         Socket incoming = listener.AcceptSocket();
-        int id = Array.IndexOf(Present, false, 1);
+        int id = Array.IndexOf(peers, null, 1);
         if (id < 0) { incoming.Dispose(); return; }
         peers[id] = new PartyWire(incoming, now);
-        Present[id] = Alive[id] = lit[id] = true;
-        lastMove[id] = now;
-        peers[id].Send("w" + id);
-        OnJoined?.Invoke(id);
-        nextUpdate = 0;
     }
 
     Pose CurrentPose(int id) => new Pose {
         epoch = epochs[id], p = Positions[id], q = Aims[id], h = EyeHeights[id],
-        lit = lit[id], alive = Alive[id]
+        lit = lit[id], alive = Alive[id], sprint = Sprinting[id]
     };
     Roster CurrentRoster()
     {
@@ -304,6 +321,16 @@ public sealed class Party : MonoBehaviour
 
     void ReceiveClient(int id, string message)
     {
+        if (!Present[id])
+        {
+            if (message != Handshake) throw new IOException("원정대 버전이 다릅니다.");
+            Present[id] = Alive[id] = lit[id] = true;
+            lastMove[id] = Time.realtimeSinceStartup;
+            peers[id].Send(Welcome + id);
+            OnJoined?.Invoke(id);
+            nextUpdate = 0;
+            return;
+        }
         if (message[0] == 'm')
         {
             var m = JsonUtility.FromJson<Pose>(message.Substring(1));
@@ -320,6 +347,7 @@ public sealed class Party : MonoBehaviour
             Aims[id] = m.q.normalized;
             EyeHeights[id] = m.h;
             lit[id] = m.lit;
+            Sprinting[id] = m.sprint && m.h > 1.25f;
             lastMove[id] = now;
         }
         else if (message[0] == 'a')
@@ -332,8 +360,11 @@ public sealed class Party : MonoBehaviour
 
     void ReceiveServer(string message)
     {
-        if (message[0] == 'w' && !Connected && int.TryParse(message.Substring(1), out int id) && id > 0 && id < Count)
+        if (!Connected && message[0] == 'w')
         {
+            if (!message.StartsWith(Welcome,StringComparison.Ordinal) ||
+                !int.TryParse(message.Substring(Welcome.Length),out int id) || id <= 0 || id >= Count)
+                throw new InvalidDataException("원정대 버전이 다릅니다. 같은 빌드로 참가하세요.");
             LocalId = id;
             Connected = Present[id] = Alive[id] = lit[id] = true;
             View.enabled = ears.enabled = true;
@@ -341,6 +372,16 @@ public sealed class Party : MonoBehaviour
             OnJoined?.Invoke(id);
         }
         else if (Connected && message[0] == 's') OnSnapshot?.Invoke(message.Substring(1));
+        else if (Connected && message[0] == 'f')
+        {
+            var cue = JsonUtility.FromJson<Feedback>(message.Substring(1));
+            if (cue != null) OnFeedback?.Invoke(cue.kind, cue.hp);
+        }
+        else if (Connected && message[0] == 'n')
+        {
+            var sound = JsonUtility.FromJson<SoundEvent>(message.Substring(1));
+            if (sound != null) OnWorldSound?.Invoke(sound.epoch,sound.at,sound.kind);
+        }
         else if (Connected && message[0] == 'r')
         {
             Roster roster = JsonUtility.FromJson<Roster>(message.Substring(1));
@@ -355,7 +396,7 @@ public sealed class Party : MonoBehaviour
                 {
                     if (!wasPresent) OnJoined?.Invoke(i);
                     if (i == LocalId && m.epoch != epochs[i]) Place(i, m.p);
-                    if (i != LocalId) { Positions[i] = m.p; Aims[i] = m.q; EyeHeights[i] = m.h; lit[i] = m.lit; }
+                    if (i != LocalId) { Positions[i] = m.p; Aims[i] = m.q; EyeHeights[i] = m.h; lit[i] = m.lit; Sprinting[i]=m.sprint; }
                     epochs[i] = m.epoch;
                     SetAlive(i, m.alive);
                 }
@@ -385,10 +426,27 @@ public sealed class Party : MonoBehaviour
     {
         if (listener != null) Relay("s" + snapshot);
     }
+    public void SendFeedback(int id, string kind, int hp)
+    {
+        if (!Authority || !Present[id]) return;
+        if (id == LocalId) OnFeedback?.Invoke(kind, hp);
+        else
+        {
+            try { peers[id]?.Send("f" + JsonUtility.ToJson(new Feedback { kind=kind, hp=hp })); }
+            catch (IOException) { RemovePeer(id); }
+        }
+    }
+    public void SendWorldSound(int epoch, Vector3 at, string kind)
+    {
+        if (!Authority) return;
+        OnWorldSound?.Invoke(epoch,at,kind);
+        if (listener != null) Relay("n" + JsonUtility.ToJson(new SoundEvent { epoch=epoch, at=at, kind=kind }));
+    }
     void Relay(string frame)
     {
         for (int i = 1; i < Count; ++i)
         {
+            if (!Present[i]) continue;
             try { peers[i]?.Send(frame); }
             catch (IOException) { RemovePeer(i); }
         }
@@ -399,6 +457,7 @@ public sealed class Party : MonoBehaviour
         int id = LocalId;
         bool living = Present[id] && Alive[id];
         walker.enabled = living;
+        Sprinting[id] = false;
         if (!living) return;
         float dt = Mathf.Min(.1f, Time.deltaTime);
         bool active = inputEnabled && Application.isFocused;
@@ -406,7 +465,7 @@ public sealed class Party : MonoBehaviour
         {
             yaw += Input.GetAxisRaw("Mouse X") * 2f;
             pitch = Mathf.Clamp(pitch - Input.GetAxisRaw("Mouse Y") * 2f, -85f, 85f);
-            if (Input.GetKeyDown(KeyCode.F)) lit[id] = !lit[id];
+            if (Input.GetKeyDown(KeyCode.F) && (LanternAvailable?.Invoke(id) ?? true)) lit[id] = !lit[id];
         }
         bool crouch = active && (Input.GetKey(KeyCode.C) || Input.GetKey(KeyCode.LeftControl));
         if (!crouch && walker.height < 1.7f) crouch = BlockedAbove();
@@ -423,7 +482,20 @@ public sealed class Party : MonoBehaviour
             x = (Input.GetKey(KeyCode.D) ? 1 : 0) - (Input.GetKey(KeyCode.A) ? 1 : 0);
             z = (Input.GetKey(KeyCode.W) ? 1 : 0) - (Input.GetKey(KeyCode.S) ? 1 : 0);
         }
-        float speed = crouch ? 1.6f : active && Input.GetKey(KeyCode.LeftShift) ? 5f : 3.15f;
+        bool sprint = active && !crouch && !winded && (x != 0 || z != 0) && Input.GetKey(KeyCode.LeftShift);
+        Sprinting[id] = sprint;
+        if (InDungeon && sprint)
+        {
+            Stamina = Mathf.Max(0, Stamina - dt / 5f);
+            recoverAt = Time.time + 1f;
+            if (Stamina <= 0) winded = true;
+        }
+        else if (Time.time >= recoverAt)
+        {
+            Stamina = Mathf.Min(1, Stamina + dt * (crouch ? .24f : .16f));
+            if (Stamina >= .36f) winded = false;
+        }
+        float speed = crouch ? 1.6f : sprint ? 5.25f : winded ? 2.6f : 3.15f;
         Vector3 velocity = Quaternion.Euler(0,yaw,0) * Vector3.ClampMagnitude(new Vector3(x, 0, z), 1) * speed;
         if (walker.isGrounded && fallSpeed <= 0)
             fallSpeed = active && !crouch && Input.GetKeyDown(KeyCode.Space) ? 5.5f : -2f;
@@ -457,12 +529,13 @@ public sealed class Party : MonoBehaviour
             }
         }
         View.transform.SetPositionAndRotation(Eye(spectating), Aims[spectating]);
-        handLamp.SetActive(Present[spectating] && Alive[spectating] && lit[spectating]);
+        handLamp.SetActive(Present[spectating] && Alive[spectating] && lit[spectating] &&
+            (LanternAvailable?.Invoke(spectating) ?? true));
         for (int i = 0; i < Count; ++i)
         {
             bool visible = i != spectating && Present[i] && Alive[i];
             figures[i].Show(visible);
-            if (visible) figures[i].Pose(Positions[i], Aims[i], EyeHeights[i], lit[i]);
+            if (visible) figures[i].Pose(Positions[i], Aims[i], EyeHeights[i], lit[i] && (LanternAvailable?.Invoke(i) ?? true));
         }
     }
 }

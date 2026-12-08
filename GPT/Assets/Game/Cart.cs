@@ -11,10 +11,18 @@ public sealed class Cart : MonoBehaviour
         Gold = 0xD9AF59, Steel = 0xB8C4C5, Red = 0x833A40, Teal = 0x346D71,
         Paper = 0xDEC995, Jewel = 0x4CC0A2;
 
-    static readonly string[] Names = { "봉인된 공물궤", "순례자의 성배", "부장용 장검", "가죽 장정 성서", "의식용 왕관", "봉헌 항아리", "문장 방패" };
+    static readonly string[] Names = { "봉인된 공물궤", "순례자의 성배", "부장용 장검", "가죽 장정 성서", "의식용 왕관", "봉헌 항아리", "문장 방패", "치유 약병", "서약의 금가면" };
     readonly Dictionary<int, Material> palette = new Dictionary<int, Material>();
     readonly List<Mesh> meshes = new List<Mesh>();
     readonly int[] held = { -1, -1, -1, -1 };
+    // The selected item still owns its belt slot while it is visible in the hand.
+    readonly int[] belt = new int[16], selected = new int[4];
+    readonly float[] useStarted = new float[4];
+    readonly Collider[] clearance = new Collider[24];
+    static readonly Vector3[] ItemHalfSize = {
+        V(.54f,.35f,.66f), V(.235f,.28f,.235f), V(.25f,.055f,.91f),
+        V(.28f,.10f,.39f), V(.35f,.18f,.35f), V(.39f,.48f,.39f), V(.45f,.15f,.53f), V(.17f,.26f,.17f), V(.27f,.11f,.32f)
+    };
     readonly Vector3[] destinations = new Vector3[4];
     readonly Quaternion[] handOffsets = new Quaternion[4], orientations = new Quaternion[4];
     readonly float[] userTurns = new float[4];
@@ -22,10 +30,29 @@ public sealed class Cart : MonoBehaviour
     readonly Dictionary<Rigidbody,int> itemLookup = new Dictionary<Rigidbody,int>();
     Rigidbody[] bodies = Array.Empty<Rigidbody>();
     int[] kinds = Array.Empty<int>();
+    bool[] consumed = Array.Empty<bool>();
     Transform root, wagon;
     Rigidbody gate;
     bool authority;
     float settledFor;
+    sealed class Coffer
+    {
+        public Transform hinge;
+        public Collider seal;
+        public bool open;
+        public float angle;
+    }
+    struct Flight
+    {
+        public int thrower;
+        public bool active, clearedThrower, hitSomeone;
+        public float until, speed, lastImpact;
+        public Vector3 previous;
+    }
+    Coffer[] coffers=Array.Empty<Coffer>();
+    Flight[] flights=Array.Empty<Flight>();
+    readonly Dictionary<Collider,int> locks=new Dictionary<Collider,int>();
+    readonly Queue<(Vector3 position,string cue)> noises=new Queue<(Vector3,string)>();
 
     public Transform[] Items { get; private set; } = Array.Empty<Transform>();
     public bool Closing { get; private set; }
@@ -38,7 +65,7 @@ public sealed class Cart : MonoBehaviour
             // Stop waiting if a wedged pile continues to jitter.
             if (settledFor < 3f)
                 foreach (var rb in bodies)
-                    if (OverBed(rb) && rb.linearVelocity.sqrMagnitude > .36f) return false;
+                    if (rb.gameObject.activeSelf && OverBed(rb) && rb.linearVelocity.sqrMagnitude > .36f) return false;
             return true;
         }
     }
@@ -56,20 +83,23 @@ public sealed class Cart : MonoBehaviour
         BuildWagon();
 
         var rng = new System.Random(seed);
-        int first = rng.Next(Names.Length);
         Items = new Transform[lootSpawns.Length];
         bodies = new Rigidbody[Items.Length];
         kinds = new int[Items.Length];
+        consumed = new bool[Items.Length];
+        flights=new Flight[Items.Length];
+        coffers=new Coffer[Items.Length];
+        bool[] sealedItems=Distribute(lootSpawns,origin,rng);
         for (int i = 0; i < Items.Length; ++i)
         {
-            int kind = (first + i) % Names.Length;
-            kinds[i] = kind;
+            int kind=kinds[i];
             var obj = new GameObject(Names[kind]);
             Transform t = obj.transform;
             t.SetParent(root, false);
             float groundOffset = BuildLoot(t, kind);
-            t.SetPositionAndRotation(lootSpawns[i] + Vector3.up * (groundOffset + .025f),
-                Quaternion.Euler(0, rng.Next(360), 0));
+            bool inCoffer=sealedItems[i];
+            float yaw=inCoffer ? (kind==2 ? 90 : 0) : rng.Next(360);
+            t.SetPositionAndRotation(lootSpawns[i]+Vector3.up*(groundOffset+(inCoffer?.115f:.025f)),Quaternion.Euler(0,yaw,0));
             var rb = obj.AddComponent<Rigidbody>();
             rb.mass = kind == 0 ? 5f : (kind == 5 ? 2.5f : 1.2f);
             rb.angularDamping = .55f;
@@ -79,6 +109,17 @@ public sealed class Cart : MonoBehaviour
             Items[i] = t;
             bodies[i] = rb;
             itemLookup.Add(rb,i);
+            if(authority)
+            {
+                var contact=obj.AddComponent<LootImpact>();
+                contact.cart=this;
+                contact.index=i;
+            }
+            if(inCoffer)
+            {
+                coffers[i]=BuildCoffer(i,lootSpawns[i]);
+                obj.SetActive(false);
+            }
         }
         Physics.SyncTransforms();
     }
@@ -96,7 +137,15 @@ public sealed class Cart : MonoBehaviour
         Items = Array.Empty<Transform>();
         bodies = Array.Empty<Rigidbody>();
         kinds = Array.Empty<int>();
+        consumed = Array.Empty<bool>();
+        coffers=Array.Empty<Coffer>();
+        flights=Array.Empty<Flight>();
+        locks.Clear();
+        noises.Clear();
         for (int i = 0; i < held.Length; ++i) held[i] = -1;
+        Array.Fill(belt,-1);
+        Array.Clear(selected,0,selected.Length);
+        Array.Fill(useStarted,float.NegativeInfinity);
         root = wagon = null;
         gate = null;
         Closing = false;
@@ -145,6 +194,118 @@ public sealed class Cart : MonoBehaviour
         var c = t.gameObject.AddComponent<BoxCollider>();
         c.center = center;
         c.size = size;
+    }
+
+    bool[] Distribute(Vector3[] sites,Vector3 origin,System.Random rng)
+    {
+        // Every complete set contains all eight ordinary goods; the mask replaces a duplicate in a deep chamber.
+        int[] set={0,1,2,3,4,5,6,7};
+        for(int i=0;i<kinds.Length;i++)
+        {
+            int slot=i%set.Length;
+            if(slot==0) for(int j=set.Length-1;j>0;j--)
+            {
+                int k=rng.Next(j+1);
+                int swap=set[k]; set[k]=set[j]; set[j]=swap;
+            }
+            kinds[i]=set[slot];
+        }
+        bool[] sealedItems=new bool[sites.Length];
+        var candidates=new List<int>();
+        var deep=new List<int>();
+        for(int i=1;i<sites.Length;i++)
+        {
+            float depth=sites[i].z-origin.z;
+            if(depth<14) continue;
+            // Early boxes, books and first-aid vials can still be collected directly.
+            if(i<8 && (kinds[i]==0 || kinds[i]==3 || kinds[i]==7)) continue;
+            candidates.Add(i);
+            if(i>=8 && depth>=48) deep.Add(i);
+        }
+        int remaining=sites.Length/4;
+        if(deep.Count>0)
+        {
+            int vault=deep[rng.Next(deep.Count)];
+            kinds[vault]=8;
+            sealedItems[vault]=true;
+            remaining--;
+            candidates.Remove(vault);
+        }
+        while(remaining-->0 && candidates.Count>0)
+        {
+            int n=rng.Next(candidates.Count);
+            sealedItems[candidates[n]]=true;
+            candidates.RemoveAt(n);
+        }
+        return sealedItems;
+    }
+
+    Coffer BuildCoffer(int index,Vector3 surface)
+    {
+        var chest=new GameObject("쇠테 유물함").transform;
+        chest.SetParent(root,false);
+        chest.position=surface;
+        // A shallow front and hinged overhanging fascia leave a clear reach from the front after opening.
+        Piece(chest,"떡갈나무 바닥",V(0,.045f,0),V(2.04f,.09f,1.54f),Dark);
+        Box(chest,V(0,.045f,0),V(2.04f,.09f,1.54f));
+        for(int s=-1;s<=1;s+=2)
+        {
+            Piece(chest,"쇠테 옆판",V(s*.985f,.57f,0),V(.07f,1.06f,1.53f),Oak);
+            Box(chest,V(s*.985f,.57f,0),V(.07f,1.06f,1.53f));
+        }
+        Piece(chest,"뒤판",V(0,.58f,.735f),V(2.04f,1.10f,.07f),Dark);
+        Box(chest,V(0,.58f,.735f),V(2.04f,1.10f,.07f));
+        Piece(chest,"앞턱",V(0,.11f,-.735f),V(2.04f,.20f,.07f),Oak);
+        Box(chest,V(0,.11f,-.735f),V(2.04f,.20f,.07f));
+        var hinge=new GameObject("뚜껑 경첩").transform;
+        hinge.SetParent(chest,false);
+        hinge.localPosition=V(0,1.17f,.75f);
+        Piece(hinge,"떡갈나무 덮개",V(0,0,-.75f),V(2.08f,.12f,1.56f),Pale);
+        Piece(hinge,"물결 앞면",V(0,-.48f,-1.51f),V(2.06f,.92f,.065f),Oak);
+        for(int s=-1;s<=1;s+=2)
+        {
+            Piece(hinge,"경첩 띠",V(s*.72f,.078f,-.75f),V(.10f,.035f,1.53f),Iron);
+            Piece(hinge,"쇠 띠",V(s*.72f,-.48f,-1.56f),V(.10f,.90f,.03f),Iron);
+        }
+        Piece(hinge,"마름모 걸쇠",V(0,-.42f,-1.57f),V(.24f,.24f,.035f),Gold).localRotation=Quaternion.Euler(0,0,45);
+        Piece(hinge,"납 인장",V(0,-.48f,-1.60f),V(.11f,.13f,.035f),Red);
+        var lid=chest.gameObject.AddComponent<BoxCollider>();
+        lid.center=V(0,.61f,0);
+        lid.size=V(2.10f,1.23f,1.60f);
+        // All solid sides are valid interaction targets when approaching around the plinth.
+        foreach(var c in chest.GetComponents<BoxCollider>()) locks.Add(c,index);
+        return new Coffer{hinge=hinge,seal=lid};
+    }
+
+    bool Sealed(int i) => coffers[i]!=null && !coffers[i].open;
+    public bool CacheOpen(int index) => (uint)index<coffers.Length && coffers[index]!=null && coffers[index].open;
+
+    public int ClosedCache(Vector3 eye,Vector3 dir)
+    {
+        if(Closing || !root || dir.sqrMagnitude<.01f) return -1;
+        if(!Physics.Raycast(eye,dir,out var hit,Reach,~0,QueryTriggerInteraction.Ignore)) return -1;
+        return locks.TryGetValue(hit.collider,out int i) && Sealed(i) ? i : -1;
+    }
+
+    public void OpenCache(int index)
+    {
+        if((uint)index>=coffers.Length || !Sealed(index)) return;
+        var box=coffers[index];
+        box.open=true;
+        box.seal.enabled=false;
+        var body=bodies[index];
+        if(!consumed[index]) body.gameObject.SetActive(true);
+        if(authority) noises.Enqueue((box.hinge.position,"chest"));
+    }
+
+    void LateUpdate()
+    {
+        foreach(var box in coffers)
+        {
+            if(box==null || !box.open || box.angle>=108) continue;
+            box.angle=Mathf.MoveTowards(box.angle,108,190*Time.deltaTime);
+            box.hinge.localRotation=Quaternion.Euler(box.angle,0,0);
+        }
     }
 
     void BuildWagon()
@@ -253,6 +414,38 @@ public sealed class Cart : MonoBehaviour
         hull.convex=true;
     }
 
+    void Mask(Transform t)
+    {
+        // Six tapered strips run down the hammered face. Two open panels make the eyes legible from either side.
+        float[] across={-1f,-.79f,-.26f,0,.26f,.79f,1f};
+        float[] z={-.29f,-.15f,-.06f,.085f,.24f,.30f};
+        float[] width={.19f,.258f,.25f,.215f,.135f,.045f};
+        var points=new Vector3[across.Length*z.Length];
+        var triangles=new List<int>();
+        for(int row=0;row<z.Length;row++) for(int col=0;col<across.Length;col++)
+        {
+            float x=across[col];
+            float rise=(1-Mathf.Abs(x))*(row==2 || row==3 ? .13f : .065f);
+            int a=row*across.Length+col;
+            points[a]=V(x*width[row],rise,z[row]);
+            if(row+1==z.Length || col+1==across.Length || (row==1&&(col==1||col==4))) continue;
+            int b=a+across.Length;
+            triangles.AddRange(new[]{a,b,a+1,a+1,b,b+1});
+        }
+        var mesh=new Mesh{name="서약 가면의 망치 자국",vertices=points,triangles=triangles.ToArray()};
+        mesh.RecalculateNormals(); mesh.RecalculateBounds(); meshes.Add(mesh);
+        t.gameObject.AddComponent<MeshFilter>().sharedMesh=mesh;
+        t.gameObject.AddComponent<MeshRenderer>().sharedMaterial=Finish(Gold);
+        Hull(t,mesh);
+        for(int side=-1;side<=1;side+=2)
+        {
+            var brow=Piece(t,"상아 눈썹",V(side*.132f,.061f,-.154f),V(.16f,.028f,.026f),Paper);
+            brow.localRotation=Quaternion.Euler(0,side*12,side*-10);
+            Piece(t,"해진 끈",V(side*.243f,.012f,-.015f),V(.057f,.023f,.14f),Red);
+        }
+        Piece(t,"이마의 서약석",V(0,.086f,-.212f),V(.069f,.038f,.081f),Jewel).localRotation=Quaternion.Euler(0,45,0);
+    }
+
     float BuildLoot(Transform t,int kind)
     {
         switch(kind)
@@ -310,6 +503,16 @@ public sealed class Cart : MonoBehaviour
                     P(.37f,.14f),P(.21f,.33f),P(.16f,.37f),P(.19f,.46f),P(.155f,.47f),P(.13f,.39f),P(0,.32f)));
                 Vessel(t,"금실 띠",Gold,P(.385f,-.09f),P(.388f,-.073f),P(.387f,-.045f),P(.383f,-.031f));
                 return .48f;
+            case 7:
+                Hull(t,Vessel(t,"붉은 약병",0xB72C41,P(0,-.24f),P(.11f,-.24f),P(.16f,-.17f),
+                    P(.16f,-.025f),P(.08f,.07f),P(.065f,.14f),P(.081f,.155f),P(.080f,.18f),P(0,.18f)));
+                Piece(t,"밀랍 마개",V(0,.192f,0),V(.125f,.035f,.125f),Pale,PrimitiveType.Cylinder);
+                Vessel(t,"연금술사 금테",Gold,P(.163f,-.125f),P(.163f,-.108f));
+                Piece(t,"약초 표식",V(0,-.058f,-.162f),V(.088f,.098f,.016f),Paper);
+                return .24f;
+            case 8:
+                Mask(t);
+                return .02f;
             default:
                 Box(t,V(0,0,-.13f),V(.88f,.13f,.75f));
                 Box(t,V(0,-.094f,-.06f),V(.07f,.10f,.29f));
@@ -342,34 +545,237 @@ public sealed class Cart : MonoBehaviour
 
     public bool IsHolding(int player) => HeldItem(player)>=0;
     public int HeldItem(int player) => (uint)player<held.Length ? held[player] : -1;
+    public int ActiveSlot(int player) => (uint)player<4 ? selected[player] : -1;
+    public int SlotItem(int player,int slot) => (uint)player<4 && slot>0 && slot<4 ? belt[player*4+slot] : -1;
+    public string ItemName(int item) => (uint)item<kinds.Length ? Names[kinds[item]] : "";
+    public bool CanBelt(int item) => (uint)item<kinds.Length && !Consumed(item) && kinds[item]!=0 && kinds[item]!=5;
+    public bool IsBulky(int item) => (uint)item<kinds.Length && (kinds[item]==0 || kinds[item]==5);
+    public string HeldUse(int player)
+    {
+        int item=HeldItem(player);
+        if(item<0) return "";
+        switch(kinds[item])
+        {
+            case 2: return "sword";
+            case 6: return "shield";
+            case 7: return "potion";
+            default: return "";
+        }
+    }
+
+    public bool Consumed(int item) => (uint)item<consumed.Length && consumed[item];
+
+    public bool Drink(int player)
+    {
+        if(!authority || Closing || HeldUse(player)!="potion") return false;
+        int item=held[player];
+        Release(player);
+        consumed[item]=true;
+        bodies[item].gameObject.SetActive(false);
+        return true;
+    }
+
+    public bool CanStow(int player) => IsHolding(player) && ActiveSlot(player)>0 && SlotItem(player,selected[player])==held[player];
+
+    void HideHeld(int player)
+    {
+        int item=held[player];
+        held[player]=-1;
+        var rb=bodies[item];
+        rb.linearVelocity=rb.angularVelocity=Vector3.zero;
+        rb.gameObject.SetActive(false);
+    }
+
+    public bool Stow(int player)
+    {
+        if(!authority || Closing || !CanStow(player)) return false;
+        HideHeld(player);
+        selected[player]=0;
+        return true;
+    }
+
+    static Quaternion HandOffset(int kind)
+    {
+        if (kind==2) return Quaternion.Euler(-36,-12,10);
+        if (kind==6) return Quaternion.Euler(83,15,-10);
+        return Quaternion.identity;
+    }
+
+    static Vector3 HandPoint(int kind)
+    {
+        if(kind==2) return V(.34f,-.12f,1.18f);
+        if(kind==6) return V(.34f,-.27f,.97f);
+        return V(0,-.18f,1.75f);
+    }
+
+    // Reject a draw that would materialize the object through a door, wall or wagon side.
+    bool ClearForDraw(int player,int item,Vector3 eye,Vector3 pos,Quaternion rotation)
+    {
+        Vector3 reach=pos-eye;
+        int crossed=Physics.RaycastNonAlloc(eye,reach.normalized,hits,reach.magnitude,~0,QueryTriggerInteraction.Ignore);
+        if(crossed==hits.Length) return false;
+        for(int i=0;i<crossed;i++) if(BlocksDraw(hits[i].collider,player)) return false;
+        int overlaps=Physics.OverlapBoxNonAlloc(pos,ItemHalfSize[kinds[item]],clearance,rotation,~0,QueryTriggerInteraction.Ignore);
+        if(overlaps==clearance.Length) return false;
+        for(int i=0;i<overlaps;i++) if(BlocksDraw(clearance[i],player)) return false;
+        return true;
+    }
+
+    bool BlocksDraw(Collider c,int player)
+    {
+        return c && !(c is CharacterController) && (held[player]<0 || c.attachedRigidbody!=bodies[held[player]]);
+    }
+
+    public bool SelectSlot(int player,int slot,Vector3 eye,Quaternion aim)
+    {
+        if(!authority || Closing || (uint)player>=4 || (uint)slot>=4) return false;
+        int carried=held[player], target=SlotItem(player,slot);
+        if(selected[player]==slot && target==carried) return true;
+        if(carried>=0 && !CanStow(player)) return false;
+        Quaternion rotation=Quaternion.identity;
+        Vector3 point=eye;
+        if(target>=0)
+        {
+            int kind=kinds[target];
+            rotation=aim*HandOffset(kind);
+            point=eye+aim*HandPoint(kind);
+            if(!ClearForDraw(player,target,eye,point,rotation)) return false;
+        }
+        if(carried>=0) HideHeld(player);
+        selected[player]=slot;
+        if(target>=0)
+        {
+            WakeAt(target,point,rotation);
+            TakeInHand(player,target,aim);
+        }
+        return true;
+    }
+
+    void WakeAt(int item,Vector3 pos,Quaternion rotation)
+    {
+        var rb=bodies[item];
+        rb.transform.SetPositionAndRotation(pos,rotation);
+        rb.gameObject.SetActive(true);
+        rb.position=pos;
+        rb.rotation=rotation;
+        rb.linearVelocity=rb.angularVelocity=Vector3.zero;
+        rb.useGravity=true;
+        rb.WakeUp();
+    }
+
+    public void Spill(int player,Vector3 feet)
+    {
+        if(!authority || (uint)player>=4) return;
+        Release(player);
+        for(int slot=1;slot<=3;slot++)
+        {
+            int item=SlotItem(player,slot);
+            if(item<0) continue;
+            belt[player*4+slot]=-1;
+            Vector3 position=feet+Vector3.up*(.24f+slot*.23f);
+            // Scatter where there is room; in a tight recess the pieces fall in place.
+            for(int attempt=0;attempt<8;attempt++)
+            {
+                Vector3 outward=Quaternion.Euler(0,slot*120+attempt*45,0)*Vector3.forward*.82f;
+                Vector3 candidate=feet+outward+Vector3.up*(ItemHalfSize[kinds[item]].y+.14f);
+                if(!ClearForDraw(player,item,feet+Vector3.up*.45f,candidate,Quaternion.identity)) continue;
+                position=candidate;
+                break;
+            }
+            WakeAt(item,position,Quaternion.identity);
+        }
+        selected[player]=0;
+    }
+
     public void SyncHeld(int player,int item)
     {
-        if(!authority && (uint)player<held.Length) held[player]=(uint)item<bodies.Length ? item : -1;
+        if(!authority && (uint)player<held.Length) held[player]=(uint)item<bodies.Length && !Consumed(item) ? item : -1;
+    }
+
+    public void SyncConsumed(int item,bool value)
+    {
+        if(authority || (uint)item>=consumed.Length || !value || consumed[item]) return;
+        consumed[item]=true;
+        for(int player=0;player<held.Length;player++)
+            if(held[player]==item) held[player]=-1;
+        for(int i=0;i<belt.Length;i++)
+            if(belt[i]==item) belt[i]=-1;
+        bodies[item].gameObject.SetActive(false);
+    }
+
+    public void SyncBelt(int player,int slot,int[] ids)
+    {
+        if(authority || (uint)player>=4 || ids==null || ids.Length!=4) return;
+        selected[player]=Mathf.Clamp(slot,-1,3);
+        for(int i=1;i<=3;i++) belt[player*4+i]=CanBelt(ids[i]) ? ids[i] : -1;
+        // Clients also receive a complete belt on late join, before the next world transform update.
+        for(int item=0;item<bodies.Length;item++)
+        {
+            bool visible=!Sealed(item) && !consumed[item] && (Array.IndexOf(belt,item)<0 || Array.IndexOf(held,item)>=0);
+            if(Items[item].gameObject.activeSelf!=visible) Items[item].gameObject.SetActive(visible);
+        }
+    }
+
+    int AvailableItem(Vector3 eye,Vector3 dir)
+    {
+        int item=Pointed(eye,dir);
+        return item<0 || Sealed(item) || Consumed(item) || Array.IndexOf(held,item)>=0 || Array.IndexOf(belt,item)>=0 ? -1 : item;
+    }
+
+    bool PickupFits(int player,int item,out int slot)
+    {
+        slot=-1;
+        int free=0;
+        for(int i=1;i<=3;i++)
+        {
+            if(SlotItem(player,i)>=0) continue;
+            free++;
+            if(slot<0 || i==selected[player]) slot=i;
+        }
+        if(!IsBulky(item)) return free>0;
+        // Bulky goods occupy both hands. They use the whole carrying allowance while physically held.
+        slot=-1;
+        return free==3;
+    }
+
+    public bool NoPickupSpace(int player,Vector3 eye,Vector3 dir)
+    {
+        if((uint)player>=4 || Closing || IsHolding(player)) return false;
+        int item=AvailableItem(eye,dir);
+        return item>=0 && !PickupFits(player,item,out _);
     }
 
     public string Prompt(int player,Vector3 eye,Vector3 dir)
     {
         if(IsHolding(player)) return Names[kinds[held[player]]];
         if(Closing) return "";
-        int item=Pointed(eye,dir);
-        return item<0 || Array.IndexOf(held,item)>=0 ? "" : Names[kinds[item]];
+        return ItemName(AvailableItem(eye,dir));
     }
 
     public bool TryGrab(int player,Vector3 eye,Vector3 direction)
     {
         if(!authority || Closing || (uint)player>=held.Length || IsHolding(player)) return false;
-        int item=Pointed(eye,direction);
-        if(item<0 || Array.IndexOf(held,item)>=0) return false;
+        int item=AvailableItem(eye,direction);
+        if(item<0 || !PickupFits(player,item,out int slot)) return false;
+        selected[player]=slot;
+        if(slot>0) belt[player*4+slot]=item;
+        TakeInHand(player,item,Quaternion.LookRotation(direction));
+        return true;
+    }
+
+    void TakeInHand(int player,int item,Quaternion look)
+    {
+        flights[item].active=false;
         held[player]=item;
         var rb=bodies[item];
         rb.useGravity=false;
         rb.WakeUp();
         userTurns[player]=0;
-        var look=Quaternion.LookRotation(direction);
-        handOffsets[player]=Quaternion.Inverse(look)*rb.rotation;
+        useStarted[player]=float.NegativeInfinity;
+        int kind=kinds[item];
+        handOffsets[player]=kind==2 || kind==6 ? HandOffset(kind) : Quaternion.Inverse(look)*rb.rotation;
         orientations[player]=rb.rotation;
         destinations[player]=rb.position;
-        return true;
     }
 
     public void Release(int player)
@@ -378,7 +784,104 @@ public sealed class Cart : MonoBehaviour
         var rb=bodies[held[player]];
         rb.useGravity=true;
         rb.WakeUp();
+        if(selected[player]>0) belt[player*4+selected[player]]=-1;
+        if(selected[player]<0) selected[player]=0;
         held[player]=-1;
+    }
+
+    public bool Toss(int player,Vector3 direction)
+    {
+        if(!authority || Closing || !IsHolding(player) || direction.sqrMagnitude<.01f) return false;
+        int item=held[player];
+        var rb=bodies[item];
+        Release(player);
+        rb.linearVelocity=direction.normalized*(IsBulky(item)?6.2f:9.2f)+Vector3.up*1.1f;
+        rb.angularVelocity=Vector3.Cross(Vector3.up,direction.normalized)*3.4f;
+        flights[item]=new Flight{active=true,thrower=player,previous=rb.worldCenterOfMass,
+            speed=rb.linearVelocity.magnitude,until=Time.time+5f,lastImpact=float.NegativeInfinity};
+        return true;
+    }
+
+    internal void Impact(int item,Vector3 point,float speed)
+    {
+        if(!authority || (uint)item>=flights.Length || !flights[item].active || speed<1.65f) return;
+        if(Time.time-flights[item].lastImpact<.25f) return;
+        flights[item].lastImpact=Time.time;
+        noises.Enqueue((point,"slam"));
+    }
+
+    bool Unobstructed(Vector3 start,Vector3 point,Rigidbody projectile)
+    {
+        Vector3 delta=point-start;
+        if(delta.sqrMagnitude<.0001f) return true;
+        int n=Physics.RaycastNonAlloc(start,delta.normalized,hits,delta.magnitude,~0,QueryTriggerInteraction.Ignore);
+        if(n==hits.Length) return false;
+        for(int i=0;i<n;i++) if(hits[i].rigidbody!=projectile && !(hits[i].collider is CharacterController)) return false;
+        return true;
+    }
+
+    int FirstBody(int item,Flight flight,Vector3 now,Vector3[] feet,bool[] active,float[] eyes)
+    {
+        Vector3 travel=now-flight.previous;
+        Vector3 horizontal=V(travel.x,0,travel.z);
+        float reach=IsBulky(item) && kinds[item]==0 ? .80f : .64f;
+        float best=float.PositiveInfinity;
+        int first=-1;
+        for(int id=0;id<4;id++)
+        {
+            if(!active[id] || (id==flight.thrower && !flight.clearedThrower)) continue;
+            float top=eyes!=null ? eyes[id] : 1.57f;
+            float fraction;
+            Vector3 toBody=feet[id]-flight.previous;
+            if(horizontal.sqrMagnitude>.0001f) fraction=Mathf.Clamp01(Vector3.Dot(toBody,horizontal)/horizontal.sqrMagnitude);
+            else fraction=Mathf.Abs(travel.y)>.01f ? Mathf.Clamp01((toBody.y+top*.65f)/travel.y) : 1;
+            Vector3 closest=flight.previous+travel*fraction;
+            Vector3 spine=feet[id]+Vector3.up*Mathf.Clamp(closest.y-feet[id].y,.32f,top-.08f);
+            if((closest-spine).sqrMagnitude>reach*reach || fraction>=best) continue;
+            if(!Unobstructed(flight.previous,spine,bodies[item]) || !Unobstructed(closest,spine,bodies[item])) continue;
+            best=fraction; first=id;
+        }
+        return first;
+    }
+
+    public void TickThrown(Vector3[] feet,bool[] active,Action<int,string> hit,Action<Vector3,string> noise,float[] eyes=null)
+    {
+        if(!authority || !root) return;
+        for(int item=0;item<flights.Length;item++)
+        {
+            Flight f=flights[item];
+            if(!f.active) continue;
+            var rb=bodies[item];
+            Vector3 now=rb.worldCenterOfMass;
+            float speed=rb.linearVelocity.magnitude;
+            if(!f.hitSomeone && IsBulky(item) && Mathf.Max(f.speed,speed)>4.2f)
+            {
+                int id=FirstBody(item,f,now,feet,active,eyes);
+                if(id>=0)
+                {
+                    f.hitSomeone=true;
+                    rb.linearVelocity=rb.linearVelocity*.28f+Vector3.up*.7f;
+                    if(Time.time-f.lastImpact>=.25f) { f.lastImpact=Time.time; noises.Enqueue((now,"slam")); }
+                    hit?.Invoke(id,ItemName(item));
+                    if(item>=flights.Length) break;
+                }
+            }
+            if((now-(feet[f.thrower]+Vector3.up)).sqrMagnitude>2.4f) f.clearedThrower=true;
+            f.previous=now; f.speed=speed;
+            f.active=Time.time<f.until && rb.gameObject.activeSelf && !rb.IsSleeping();
+            flights[item]=f;
+        }
+        while(noises.Count>0)
+        {
+            var next=noises.Dequeue();
+            noise?.Invoke(next.position,next.cue);
+        }
+    }
+
+    public void AnimateUse(int player,string kind)
+    {
+        if(authority && IsHolding(player) && kind==HeldUse(player) && kind!="")
+            useStarted[player]=Time.time;
     }
 
     public void Hold(int player,Vector3 eye,Quaternion aim,float turn)
@@ -391,8 +894,23 @@ public sealed class Cart : MonoBehaviour
             return;
         }
         userTurns[player]=Mathf.Repeat(userTurns[player]+turn,360);
-        orientations[player]=aim*Quaternion.AngleAxis(userTurns[player],Vector3.up)*handOffsets[player];
-        destinations[player]=eye+aim*V(0,-.18f,1.75f);
+        int kind=kinds[held[player]];
+        Quaternion offset=Quaternion.AngleAxis(userTurns[player],Vector3.up)*handOffsets[player];
+        Vector3 point=HandPoint(kind);
+        float elapsed=Time.time-useStarted[player];
+        if(kind==2 && elapsed<.48f)
+        {
+            float swing=Mathf.Sin(Mathf.PI*elapsed/.48f);
+            offset=Quaternion.Euler(28*swing,-72*swing,-22*swing)*offset;
+            point+=V(-.55f,.05f,.32f)*swing;
+        }
+        if(kind==6 && elapsed<.8f)
+        {
+            float lift=Mathf.Clamp01(elapsed/.09f)*Mathf.Clamp01((.8f-elapsed)/.14f);
+            point+=V(-.32f,.21f,-.08f)*lift;
+        }
+        orientations[player]=aim*offset;
+        destinations[player]=eye+aim*point;
     }
 
     public bool BeginClose()
@@ -448,6 +966,11 @@ public sealed class Cart : MonoBehaviour
     {
         if(authority || (uint)index>=bodies.Length) return;
         var rb=bodies[index];
+        if(!rb.gameObject.activeSelf)
+        {
+            rb.transform.SetPositionAndRotation(pos,rotation);
+            return;
+        }
         rb.position=pos;
         rb.rotation=rotation;
     }
@@ -464,7 +987,7 @@ public sealed class Cart : MonoBehaviour
         var names=new List<string>();
         for(int i=0;i<bodies.Length;++i)
         {
-            if(Array.IndexOf(held,i)<0 && OverBed(bodies[i]))
+            if(bodies[i].gameObject.activeSelf && Array.IndexOf(held,i)<0 && Array.IndexOf(belt,i)<0 && OverBed(bodies[i]))
                 names.Add(Names[kinds[i]]);
         }
         return names.ToArray();

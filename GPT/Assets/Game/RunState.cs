@@ -77,6 +77,8 @@ public sealed class RunState
             case "문장 방패": basic = 36; break;
             case "순례자의 성배": basic = 32; break;
             case "가죽 장정 성서": basic = 28; break;
+            case "치유 약병": basic = 26; break;
+            case "서약의 금가면": basic = 86; break;
             default: basic = 24; break;
         }
         lot.price = Math.Max(1, basic * Math.Max(30, Math.Min(175, quality)) / 100);

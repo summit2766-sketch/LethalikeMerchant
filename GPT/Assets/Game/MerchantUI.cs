@@ -32,6 +32,7 @@ public partial class MerchantGame
             if (panel == "pause") Pause();
             else if (panel != "") FacilityCard();
         }
+        if (party.Connected && !waitingForState) DrawPersonalFeedback();
         GUI.matrix=saved;
     }
 
@@ -88,23 +89,46 @@ public partial class MerchantGame
         Fill(new Rect(16,16,3,77),Gold);
         Write(new Rect(30,21,245,32),place,22,Paper,true);
         Write(new Rect(30,54,245,28),"원정  "+run.outings+" / 3     금고  "+run.purse+" / "+RunState.Quota+" G",15,Gold);
-        string team="용병단  "+count+" / 4";
-        if(inField) team += "     체력  " + health[party.LocalId] + " / 3";
-        Fill(new Rect(uiW-242,16,226,38),Ink);
-        Write(new Rect(uiW-235,16,212,38),team,16,Paper,false,TextAnchor.MiddleCenter);
+        int id = party.LocalId;
+        int hp = health[id];
+        bool hidden = inField && hp > 0 && world.Hidden(party.Positions[id],party.EyeHeights[id]);
+        float right = uiW - 216;
+        Fill(new Rect(right,16,200,inField ? 97 : 38),Ink);
+        Write(new Rect(right+12,18,100,31),"용병단  "+count+" / 4",15,Muted);
+        if (inField)
+        {
+            string alert = hidden ? "은신 중" : pursuedHere ? "추격 중" : Time.unscaledTime < escapedUntil ? "따돌렸다" : "";
+            if (alert!="") Write(new Rect(right+105,18,82,31),alert,15,pursuedHere&&!hidden ? Wound : Gold,true,TextAnchor.MiddleRight);
+            Write(new Rect(right+12,44,92,32),"체력  "+hp+" / 3",19,Paper,true);
+            for (int i=0; i<3; i++)
+                Fill(new Rect(right+116+24*i,54,20,13),i<hp ? new Color(.89f,.39f,.30f) : Slate);
+            Write(new Rect(right+12,75,75,26),"지구력",14,Muted);
+            Fill(new Rect(right+87,85,98,6),Slate);
+            Fill(new Rect(right+87,85,98*party.Stamina,6), party.Stamina < .36f ? Wound : Gold);
+        }
 
         if(panel!="") return;
         float mid=uiW/2;
         if(inField && health[party.LocalId] > 0)
         {
             Fill(new Rect(mid-2,uiH/2-2,4,4),Paper);
-            string focus=cart.Prompt(party.LocalId,party.Eye(party.LocalId),party.Aims[party.LocalId]*Vector3.forward);
+            string focus=cart.Prompt(id,party.Eye(id),party.Aims[id]*Vector3.forward);
             string prompt="";
             if(Closing) prompt="뒷문을 닫는 중  ·  생존자는 마차 곁에 모이세요";
-            else if(cart.IsHolding(party.LocalId)) prompt=focus+"    Q  놓기    R  회전";
+            else if(cart.IsHolding(id))
+            {
+                string use=cart.HeldUse(id);
+                string verb=use=="sword" ? "    좌클릭  베기" : use=="shield" ? "    좌클릭  방어" :
+                            use=="potion" ? "    좌클릭  마시기" : "";
+                string pack=cart.CanBelt(cart.HeldItem(id)) ? "    B  보관" : "    양손 짐";
+                prompt=focus+verb+pack+"    R  회전    Q  놓기    T  던지기";
+            }
+            else if(cart.ClosedCache(party.Eye(id),party.Aims[id]*Vector3.forward)>=0)
+                prompt="잠긴 빗장 풀기    E  상자 열기";
             else if(focus!="") prompt=focus+"    E  집기";
-            if(!Closing && cart.Near(party.Positions[party.LocalId])) prompt+=(prompt==""?"":"     /     ")+"G  뒷문 닫고 귀환";
-            if(prompt!="") Strip(prompt,uiH-111);
+            if(!Closing && cart.Near(party.Positions[id])) prompt+=(prompt==""?"":"     ·     ")+"G  뒷문 닫고 귀환";
+            if(prompt!="") Strip(prompt,uiH-153);
+            Belt(id);
         }
         else if(inField) Strip("전사  ·  생존한 동료를 관전하는 중",uiH-108);
         else
@@ -117,7 +141,39 @@ public partial class MerchantGame
             else if(run.outings==3) Strip("남은 회수품을 감정하고 가판대에 판매 등록하세요.",uiH-108);
         }
         if(Time.unscaledTime<messageUntil && message!="") Strip(message,105);
-        Write(new Rect(20,uiH-38,uiW-40,27),"WASD  이동     Shift  달리기     C  웅크리기     Space  점프     F  등불     Esc  메뉴",14,Paper);
+        string controls=inField
+            ? "WASD  이동     Shift  달리기     C  웅크려 은신처 진입     Space  점프     1–4  벨트 선택     F  등불     Esc  메뉴"
+            : "WASD  이동     Shift  달리기     E  시설 이용     Esc  메뉴";
+        Fill(new Rect(0,uiH-34,uiW,34),new Color(.035f,.05f,.05f,.80f));
+        Write(new Rect(12,uiH-34,uiW-24,34),controls,14,Paper,false,TextAnchor.MiddleCenter);
+    }
+    void Belt(int id)
+    {
+        const float width=148, gap=4;
+        float left=(uiW-4*width-3*gap)/2, top=uiH-101;
+        int active=cart.ActiveSlot(id);
+        int held=cart.HeldItem(id);
+        for(int slot=0;slot<4;slot++)
+        {
+            float x=left+slot*(width+gap);
+            if (slot==1 && held>=0 && !cart.CanBelt(held))
+            {
+                float span=3*width+2*gap;
+                Fill(new Rect(x,top,span,46),Green);
+                Fill(new Rect(x,top,span,3),Gold);
+                Write(new Rect(x+9,top+4,50,39),"2–4",16,Gold,true);
+                Write(new Rect(x+59,top+4,span-163,39),cart.ItemName(held),17,Paper,true);
+                Write(new Rect(x+span-99,top+4,88,39),"양손 운반",15,Paper,false,TextAnchor.MiddleRight);
+                break;
+            }
+            bool selected=slot==active;
+            int item=cart.SlotItem(id,slot);
+            string name=slot==0 ? "등불" : item>=0 ? cart.ItemName(item) : "빈 칸";
+            Fill(new Rect(x,top,width,46),selected ? Green : Ink);
+            Fill(new Rect(x,top,width,selected ? 3 : 1),selected ? Gold : Slate);
+            Write(new Rect(x+7,top+4,21,39),(slot+1).ToString(),15,selected ? Gold : Muted,true);
+            Write(new Rect(x+28,top+4,width-32,39),name,15,slot!=0 && item<0 ? Muted : Paper,selected);
+        }
     }
     void Marker(Vector3 point,string name)
     {
