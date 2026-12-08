@@ -21,7 +21,7 @@ public sealed class Monster : MonoBehaviour
 
     public static readonly Kind[] Kinds =
     {
-        new Kind { name = "고블린", hp = 3, damage = 2, patrolSpeed = 1.8f, chaseSpeed = 4.6f, windup = 0.45f, recover = 1.2f, height = 1.25f, width = 0.6f, bash = 2.5f, shove = 1.3f, punch = 5f,  voice = 1.5f },
+        new Kind { name = "고블린", hp = 3, damage = 2, patrolSpeed = 1.55f, chaseSpeed = 3.9f, windup = 0.45f, recover = 1.2f, height = 1.25f, width = 0.6f, bash = 2.5f, shove = 1.3f, punch = 5f,  voice = 1.5f },
         new Kind { name = "오크",   hp = 8, damage = 5, patrolSpeed = 1.4f, chaseSpeed = 3.9f, windup = 0.90f, recover = 2.0f, height = 2.30f, width = 1.0f, bash = 0.9f, shove = 0f,   punch = 11f, voice = 0.6f },
         new Kind { name = "미믹",   hp = 6, damage = 3, patrolSpeed = 2.0f, chaseSpeed = 4.3f, windup = 0.35f, recover = 1.0f, height = 0.65f, width = 0.9f, bash = 4.0f, shove = 1.0f, punch = 4f,  voice = 0.9f },
     };
@@ -88,7 +88,8 @@ public sealed class Monster : MonoBehaviour
         agent.SetDestination(World.PatrolPoints[Random.Range(0, World.PatrolPoints.Count)]);
     }
 
-    public const float FindRange = 2.0f;   // 은신처 앞 이 거리까지 오면 들킨다
+    public const float BumpRange = 0.8f;   // 숨는 걸 못 봤어도 입구에 이만큼 바짝 붙으면 알아챈다
+    public bool thaw;   // 자동 점검용: Frozen이어도 이 적은 움직인다
     private Merc sawWho, caught; private float sawTime, caughtUntil;
 
     private bool Sees(Merc m, float range, bool anyAngle, out float dist)
@@ -99,10 +100,14 @@ public sealed class Monster : MonoBehaviour
         to.y = 0f;
         if (m.Hidden)
         {
-            // 숨는 순간을 지켜봤거나 코앞까지 와야 찾아낸다.
-            if (m.HiddenFor < 0.6f && sawWho == m && Time.time - sawTime < 0.6f) { caught = m; caughtUntil = Time.time + 8f; }
-            if (dist > FindRange && !(caught == m && Time.time < caughtUntil)) return false;
-            return !Physics.Linecast(eye, m.HideFront, World.SolidMask, QueryTriggerInteraction.Ignore);
+            // 숨는 순간을 지켜봤으면 끌어내러 온다. 못 봤으면 입구에 바짝 붙어야만 알아챈다.
+            // 마지막으로 본 자리까지만 쫓아오므로, 시야를 끊고 나서 숨으면 근처를 서성이다 돌아간다.
+            if (m.HiddenFor < 0.5f && sawWho == m && Time.time - sawTime < 0.5f) { caught = m; caughtUntil = Time.time + 6f; }
+            var front = m.HideFront; var flat = front - transform.position; flat.y = 0f;
+            if (!(caught == m && Time.time < caughtUntil) && flat.magnitude > BumpRange) return false;
+            if (Physics.Linecast(eye, front, World.SolidMask, QueryTriggerInteraction.Ignore)) return false;
+            if (flat.magnitude < 2.2f) m.ExposeHide(transform.position);   // 옷장이면 문을 열어젖힌다
+            return true;
         }
         if (!anyAngle && Vector3.Angle(transform.forward, to) > ViewHalfAngle) return false;
         if (Physics.Linecast(eye, m.Chest, World.SolidMask, QueryTriggerInteraction.Ignore)) return false;
@@ -232,7 +237,7 @@ public sealed class Monster : MonoBehaviour
 
     private void Think(float dt)
     {
-        if (Frozen || !agent || !agent.isOnNavMesh) return;
+        if ((Frozen && !thaw) || !agent || !agent.isOnNavMesh) return;
         var k = Info;
         if (flinch > 0f) { flinch -= dt; agent.isStopped = true; bashing = false; return; }
 

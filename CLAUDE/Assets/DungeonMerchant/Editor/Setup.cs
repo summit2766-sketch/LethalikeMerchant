@@ -146,7 +146,7 @@ public static class Setup
         log.Add("출발(" + q.name + "): 방 " + World.PatrolPoints.Count + ", 문 " + World.Doors.Count + ", 상자 " + World.Chests.Count + ", 함정 " + World.Mines.Count +
                 ", 장물 " + g.loot.Count + ", 적 " + g.monsters.Count);
         if (World.PatrolPoints.Count < q.rooms - 1) { Fail("방 수가 의뢰보다 많이 모자람"); return false; }
-        if (g.loot.Count != q.loot || g.monsters.Count != foes || World.Chests.Count != q.chests + q.bodies || World.Mines.Count != q.mines) { Fail("장물·적·상자·함정 수가 의뢰와 다름"); return false; }
+        if (g.loot.Count != q.loot || g.monsters.Count != foes || World.Chests.Count != q.chests + q.bodies || World.Mines.Count != q.mines) { int bodyCount = 0; foreach (var c in World.Chests) if (c.body) bodyCount++; log.Add("지도 " + World.Ascii); Fail("장물·적·상자·함정 수가 의뢰와 다름 (시체 " + bodyCount + ", 상자 자리 " + World.ChestSpots.Count + ")"); return false; }
         int blocked = 0;
         foreach (var p in World.PatrolPoints) if (!Reachable(p)) blocked++;
         foreach (var item in g.loot.Values) if (!Reachable(item.transform.position)) blocked++;
@@ -224,9 +224,25 @@ public static class Setup
                 if (CanDraw)
                 {
                     Shot(me.cam, "shot_room_b", 1280, 720);
-                    var hd = World.Hides[0]; var q = Quaternion.Euler(0, hd.spot.yaw, 0);
-                    me.cam.transform.SetPositionAndRotation(hd.spot.pos + q * new Vector3(0.9f, 1.5f, 2.6f), Quaternion.LookRotation(q * new Vector3(-0.9f, -0.7f, -2.0f)));
-                    Shot(me.cam, "shot_hide", 1280, 720);
+                    string[] names = { "shot_hide", "shot_closet", "shot_loft" };
+                    for (int n = 0; n < 3; n++)
+                    {
+                        World.Hide hd = World.Hides[0];
+                        foreach (var h in World.Hides) if (n == 0 ? (!h.door && h.box.min.y < 1f) : n == 1 ? h.door : (!h.door && h.box.min.y > 1f)) { hd = h; break; }
+                        var q = Quaternion.Euler(0, hd.spot.yaw, 0);
+                        if (hd.door && hd.door.open == false) hd.door.Set(true, hd.front);
+                        me.cam.transform.SetPositionAndRotation(hd.spot.pos + q * new Vector3(1.1f, 1.6f, 3.0f), Quaternion.LookRotation(q * new Vector3(-1.1f, -0.5f, -2.4f)));
+                        if (n != 1) Shot(me.cam, names[n], 1280, 720);
+                    }
+                }
+                if (CanDraw)
+                {
+                    foreach (var h in World.Hides) if (h.door)
+                    {
+                        var q = Quaternion.Euler(0, h.spot.yaw, 0);
+                        me.cam.transform.SetPositionAndRotation(h.spot.pos + q * new Vector3(1.1f, 1.6f, 3.0f), Quaternion.LookRotation(q * new Vector3(-1.1f, -0.5f, -2.4f)));
+                        Shot(me.cam, "shot_closet", 1280, 720); h.door.Set(false, h.front); break;
+                    }
                 }
                 // 문
                 var door = World.Doors[0]; bool was = door.open;
@@ -425,7 +441,7 @@ public static class Setup
     private static void NetFinish(int code)
     {
         SessionState.SetString(NetKey, "");
-        Monster.Frozen = false;
+        Monster.Frozen = false; Merc.ForceCrouch = false;
         EditorApplication.update -= NetTick;
         Application.logMessageReceived -= OnLog;
         foreach (var line in log) Debug.Log("NET " + line);
@@ -447,13 +463,14 @@ public static class Setup
         if (!EditorApplication.isPlaying) return;
         var g = Game.I;
         if (!g) return;
-        bool host = SessionState.GetString(NetKey, "") == "host";
+        string role = SessionState.GetString(NetKey, ""); bool host = role == "host";
         if (step == 0 && wait == 0)
         {
             log.Clear(); errors = 0; firstError = null; netDeadline = 0;
             Application.logMessageReceived -= OnLog; Application.logMessageReceived += OnLog;
         }
         if (errors > 0) { NetFail("실행 중 오류: " + firstError); return; }
+        if (role == "hide") { HideTick(g); return; }
         var me = g.local;
         if (host) switch (step)
         {
@@ -551,6 +568,85 @@ public static class Setup
             case 9:
                 if (Wait(1.5)) return;
                 log.Add("귀환: 재고 " + g.ledger.stock.Count + "점, 금고 " + g.ledger.gold + "G, 남은 원정 " + g.ledger.expeditionsLeft + "회, 손에 든 것 " + (me.slots[1] >= 0 ? "있음" : "없음"));
+                step = 0; NetFinish(0); break;
+        }
+    }
+
+    // ───────── 은신 점검 ─────────
+    // 시야를 끊고 숨으면 추격이 풀리는지, 숨는 걸 들키면 끌려 나오는지 실제 적을 붙여서 본다.
+
+    public static void HideCheck() { StartNet("hide"); }
+    private static World.Hide closetHide; private static Monster hunter; private static int hpWas;
+
+    private static void HideTick(Game g)
+    {
+        var me = g.local;
+        switch (step)
+        {
+            case 0:
+                if (Wait(0.5)) return;
+                Monster.Frozen = true;
+                g.StartSession(NetMode.Solo);
+                step++; break;
+            case 1:
+            {
+                if (Wait(0.5)) return;
+                if (!Depart(g, 1)) return;
+                int low = 0, loft = 0, closet = 0;
+                foreach (var h in World.Hides) { if (h.door) closet++; else if (h.box.min.y > 1f) loft++; else low++; }
+                log.Add("은신처 종류: 숙여 들어가는 곳 " + low + ", 올라가는 곳 " + loft + ", 옷장 " + closet);
+                if (low == 0 || loft == 0 || closet == 0) { NetFail("은신처 세 종류가 다 나오지 않음"); return; }
+                foreach (var h in World.Hides) if (h.door) { closetHide = h; break; }
+                // 옷장 앞에 서 있다가 들킨다.
+                var q = Quaternion.Euler(0, closetHide.spot.yaw, 0);
+                me.selected = 1;
+                me.Teleport(closetHide.spot.pos + q * new Vector3(2.6f, 0.1f, 3.6f)); me.selected = 1;
+                hunter = g.monsters[98] = Monster.Create(98, Monster.Goblin, closetHide.spot.pos + q * new Vector3(0, 0, 5.5f), closetHide.spot.yaw + 180f, false);
+                hunter.thaw = true;
+                step++; break;
+            }
+            case 2:
+                if (Until(hunter.state == Monster.S.Chase || hunter.state == Monster.S.Windup, 5, "적이 알아채기")) return;
+                me.Teleport(World.YardSpawn); me.selected = 1;   // 시야를 끊는다
+                step++; break;
+            case 3:
+                if (Wait(1.2)) return;
+                me.Teleport(closetHide.box.center - Vector3.up * (closetHide.box.extents.y - 0.1f)); me.selected = 1;
+                hpWas = me.hp;
+                step++; break;
+            case 4:
+                if (Wait(0.3)) return;
+                if (!me.Hidden) { NetFail("문 닫힌 옷장 안인데 숨은 것으로 치지 않음 (횃불 " + me.torchLit + ", 문 열림 " + closetHide.door.open + ", 판정 " + World.HideAt(me.transform.position, false) + ", 적 " + hunter.state + ")"); return; }
+                step++; break;
+            case 5:
+                if (Until(hunter.state == Monster.S.Patrol, 14, "추격이 풀리기")) return;
+                if (me.hp != hpWas || closetHide.door.open) { NetFail("시야를 끊고 숨었는데 들킴"); return; }
+                log.Add("시야를 끊고 옷장에 숨으니 추격이 풀림");
+                // 문을 열면 숨은 것이 아니다.
+                g.Request(new Req(Req.Door, closetHide.door.id, me.transform.position));
+                step++; break;
+            case 6:
+            {
+                if (Wait(0.4)) return;
+                if (me.Hidden) { NetFail("옷장 문이 열렸는데도 숨은 것으로 침"); return; }
+                g.Request(new Req(Req.Door, closetHide.door.id, me.transform.position));
+                // 이번에는 보는 앞에서 숨는다.
+                var q = Quaternion.Euler(0, closetHide.spot.yaw, 0);
+                me.Teleport(closetHide.spot.pos + q * new Vector3(2.6f, 0.1f, 3.6f)); me.selected = 1;
+                hunter.transform.position = closetHide.spot.pos + q * new Vector3(0, 0, 6.5f);
+                hunter.GetComponent<NavMeshAgent>().Warp(hunter.transform.position);
+                hunter.transform.rotation = Quaternion.Euler(0, closetHide.spot.yaw + 180f, 0);
+                step++; break;
+            }
+            case 7:
+                if (Until(hunter.state == Monster.S.Chase || hunter.state == Monster.S.Windup, 6, "적이 다시 알아채기")) return;
+                me.Teleport(closetHide.box.center - Vector3.up * (closetHide.box.extents.y - 0.1f)); me.selected = 1;
+                hpWas = me.hp;
+                step++; break;
+            case 8:
+                if (Until(me.hp < hpWas || !me.alive, 10, "들킨 뒤 끌려 나오기")) return;
+                if (!closetHide.door.open) { NetFail("적이 옷장 문을 열지 않고 때림"); return; }
+                log.Add("보는 앞에서 숨으니 적이 옷장 문을 열고 공격함");
                 step = 0; NetFinish(0); break;
         }
     }

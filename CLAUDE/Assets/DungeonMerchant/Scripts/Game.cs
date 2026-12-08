@@ -487,8 +487,8 @@ public sealed class Game : MonoBehaviour
         var quest = Ledger.Quests[Mathf.Max(0, ledger.quest)];
         w.WriteValueSafe(mapSeed);
         w.WriteValueSafe((byte)quest.rooms); w.WriteValueSafe((byte)quest.chests); w.WriteValueSafe((byte)quest.bodies); w.WriteValueSafe((byte)quest.mines); w.WriteValueSafe((byte)quest.pits);
-        uint doorOpen = 0, doorSide = 0, chestOpen = 0, mineArmed = 0, mineSpent = 0;
-        for (int i = 0; i < World.Doors.Count; i++) { if (World.Doors[i].open) doorOpen |= 1u << i; if (World.Doors[i].side > 0) doorSide |= 1u << i; }
+        ulong doorOpen = 0, doorSide = 0; uint chestOpen = 0, mineArmed = 0, mineSpent = 0;
+        for (int i = 0; i < World.Doors.Count; i++) { if (World.Doors[i].open) doorOpen |= 1UL << i; if (World.Doors[i].side > 0) doorSide |= 1UL << i; }
         for (int i = 0; i < World.Chests.Count; i++) if (World.Chests[i].opened) chestOpen |= 1u << i;
         for (int i = 0; i < World.Mines.Count; i++) { if (World.Mines[i].state == 1) mineArmed |= 1u << i; if (World.Mines[i].state == 2) mineSpent |= 1u << i; }
         w.WriteValueSafe(doorOpen); w.WriteValueSafe(doorSide); w.WriteValueSafe(chestOpen); w.WriteValueSafe(mineArmed); w.WriteValueSafe(mineSpent);
@@ -535,14 +535,14 @@ public sealed class Game : MonoBehaviour
         r.ReadValueSafe(out byte ph); r.ReadValueSafe(out int ser);
         r.ReadValueSafe(out int seed);
         r.ReadValueSafe(out byte qRooms); r.ReadValueSafe(out byte qChests); r.ReadValueSafe(out byte qBodies); r.ReadValueSafe(out byte qMines); r.ReadValueSafe(out byte qPits);
-        r.ReadValueSafe(out uint doorOpen); r.ReadValueSafe(out uint doorSide); r.ReadValueSafe(out uint chestOpen); r.ReadValueSafe(out uint mineArmed); r.ReadValueSafe(out uint mineSpent);
+        r.ReadValueSafe(out ulong doorOpen); r.ReadValueSafe(out ulong doorSide); r.ReadValueSafe(out uint chestOpen); r.ReadValueSafe(out uint mineArmed); r.ReadValueSafe(out uint mineSpent);
         r.ReadValueSafe(out int bser); r.ReadValueSafe(out string btext);
         r.ReadValueSafe(out bool wagonClosed);
         if (ser != serial) { ClearExpedition(); serial = ser; }
         ledger.Read(r);
         mapSeed = seed;
         if (seed != 0 && seed != World.BuiltSeed) World.BuildDungeon(seed, qRooms, qChests, qBodies, qMines, qPits);
-        for (int i = 0; i < World.Doors.Count; i++) { World.Doors[i].side = (doorSide & (1u << i)) != 0 ? 1 : -1; World.Doors[i].open = (doorOpen & (1u << i)) != 0; }
+        for (int i = 0; i < World.Doors.Count; i++) { World.Doors[i].side = (doorSide & (1UL << i)) != 0 ? 1 : -1; World.Doors[i].open = (doorOpen & (1UL << i)) != 0; }
         for (int i = 0; i < World.Chests.Count; i++) World.Chests[i].opened = (chestOpen & (1u << i)) != 0;
         for (int i = 0; i < World.Mines.Count; i++) World.Mines[i].state = (byte)((mineSpent & (1u << i)) != 0 ? 2 : (mineArmed & (1u << i)) != 0 ? 1 : 0);
         SetPhase((Phase)ph);

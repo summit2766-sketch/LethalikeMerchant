@@ -24,7 +24,7 @@ public static class World
     public static readonly List<Door> Doors = new List<Door>();
     public static readonly List<Chest> Chests = new List<Chest>();
     public static readonly List<Mine> Mines = new List<Mine>();
-    public struct Hide { public Bounds box; public Vector3 front; public bool low; public Spot spot; }
+    public struct Hide { public Bounds box; public Vector3 front; public bool low; public Spot spot; public Door door; }
     public static readonly List<Hide> Hides = new List<Hide>();   // 은신처. low면 웅크려야 들어간다
     public static Wagon Wagon;
     public static int BuiltSeed;
@@ -202,14 +202,17 @@ public static class World
     public static int HideAt(Vector3 feet, bool crouched)
     {
         var p = feet + Vector3.up * 0.4f;
-        for (int i = 0; i < Hides.Count; i++) if ((crouched || !Hides[i].low) && Hides[i].box.Contains(p)) return i;
+        for (int i = 0; i < Hides.Count; i++)
+            if ((crouched || !Hides[i].low) && (!Hides[i].door || !Hides[i].door.open) && Hides[i].box.Contains(p)) return i;
         return -1;
     }
 
-    private static void AddHide(Spot s, Vector3 center, Vector3 size, Vector3 front, bool low)
+    private static readonly List<NavMeshBuildSource> noWalk = new List<NavMeshBuildSource>();   // 적이 들어가지 못하는 곳
+
+    private static void AddHide(Spot s, Vector3 center, Vector3 size, Vector3 front, bool low, Door door = null)
     {
         var q = Quaternion.Euler(0, s.yaw, 0); var e = q * size;
-        Hides.Add(new Hide { box = new Bounds(s.pos + q * center, new Vector3(Mathf.Abs(e.x), Mathf.Abs(e.y), Mathf.Abs(e.z))), front = s.pos + q * front, low = low, spot = s });
+        Hides.Add(new Hide { box = new Bounds(s.pos + q * center, new Vector3(Mathf.Abs(e.x), Mathf.Abs(e.y), Mathf.Abs(e.z))), front = s.pos + q * front, low = low, spot = s, door = door });
     }
 
     private static readonly Color Teal = new Color(0.55f, 0.95f, 0.9f);
@@ -226,15 +229,32 @@ public static class World
         AddHide(s, new Vector3(0, 0.6f, 0.72f), new Vector3(1.84f, 1.2f, 1.44f), new Vector3(0, 0.9f, 1.8f), true);
     }
 
-    /// 사람 하나 들어가는 낡은 옷장. 앞은 천으로 가려져 있다.
+    /// 문 달린 옷장. 들어가서 문을 직접 닫아야 숨은 것이다. 문이 열려 있으면 그냥 서 있는 것과 같다.
     private static void Wardrobe(Spot s)
     {
-        var wood = new Color(0.7f, 0.58f, 0.5f);
-        Skin(Place(s, new Vector3(0, 1.08f, 0.05f), new Vector3(1.2f, 2.16f, 0.06f), wood), TWood, wood);
-        foreach (float x in new[] { -0.6f, 0.6f }) Skin(Place(s, new Vector3(x, 1.08f, 0.52f), new Vector3(0.07f, 2.16f, 1.0f), wood), TWood, wood);
-        Skin(Place(s, new Vector3(0, 2.13f, 0.52f), new Vector3(1.27f, 0.07f, 1.0f), wood), TWood, wood);
-        foreach (float x in new[] { -0.3f, 0.3f }) Skin(Place(s, new Vector3(x, 1.12f, 1.02f), new Vector3(0.5f, 1.9f, 0.02f), Teal, false), TCloth, Teal);
-        AddHide(s, new Vector3(0, 1.0f, 0.55f), new Vector3(1.1f, 2.0f, 1.0f), new Vector3(0, 1.2f, 1.4f), false);
+        if (Doors.Count >= 60) { LeanTo(s); return; }
+        var wood = new Color(0.7f, 0.58f, 0.5f); var q = Quaternion.Euler(0, s.yaw, 0);
+        Skin(Place(s, new Vector3(0, 1.16f, 0.05f), new Vector3(1.5f, 2.32f, 0.06f), wood), TWood, wood);
+        foreach (float x in new[] { -0.72f, 0.72f }) Skin(Place(s, new Vector3(x, 1.16f, 0.52f), new Vector3(0.07f, 2.32f, 1.0f), wood), TWood, wood);
+        Skin(Place(s, new Vector3(0, 2.29f, 0.52f), new Vector3(1.5f, 0.07f, 1.0f), wood), TWood, wood);
+        Skin(Place(s, new Vector3(0, 2.26f, 1.04f), new Vector3(1.3f, 0.14f, 0.02f), Teal, false), TCloth, Teal);   // 은신처 표시
+        var door = Door.Create(dungeon, Doors.Count, s.pos + q * new Vector3(0, 0, 1.0f), s.yaw, false, true);
+        Doors.Add(door);
+        AddHide(s, new Vector3(0, 1.0f, 0.5f), new Vector3(1.3f, 2.0f, 0.9f), new Vector3(0, 1.2f, 1.5f), false, door);
+        noWalk.Add(new NavMeshBuildSource { shape = NavMeshBuildSourceShape.Box, size = new Vector3(1.5f, 2.4f, 1.1f), transform = Matrix4x4.TRS(s.pos + q * new Vector3(0, 1.1f, 0.5f), q, Vector3.one), area = 1 });
+    }
+
+    /// 높은 선반. 옆의 궤짝을 딛고 뛰어올라 웅크리면 아래에서는 안 보인다.
+    private static void Loft(Spot s)
+    {
+        var wood = new Color(0.75f, 0.64f, 0.54f);
+        Skin(Place(s, new Vector3(-0.3f, 1.14f, 0.6f), new Vector3(1.6f, 0.12f, 1.2f), wood), TWood, wood);
+        foreach (float x in new[] { -1.04f, 0.44f }) Skin(Place(s, new Vector3(x, 0.54f, 1.12f), new Vector3(0.12f, 1.08f, 0.12f), wood, false), TWood, wood);
+        Skin(Place(s, new Vector3(0.84f, 0.3f, 0.5f), new Vector3(0.66f, 0.6f, 0.7f), wood), TWood, wood * 0.9f);   // 디딤 궤짝
+        for (int i = 0; i < 4; i++)
+            Skin(Place(s, new Vector3(-0.9f + i * 0.4f, 0.86f - (i % 2) * 0.07f, 1.21f), new Vector3(0.3f, 0.44f + (i % 2) * 0.14f, 0.02f), Teal, false), TCloth, Teal);
+        Place(s, new Vector3(-0.3f, 1.23f, 0.55f), new Vector3(1.3f, 0.06f, 0.9f), new Color(0.42f, 0.37f, 0.2f), false);   // 짚
+        AddHide(s, new Vector3(-0.3f, 1.8f, 0.6f), new Vector3(1.6f, 1.2f, 1.2f), new Vector3(-0.3f, 1.0f, 1.7f), true);
     }
 
     /// 방을 서로 맞붙여 덩어리로 짓는다. 복도는 샛길 몇 줄뿐이고, 방 사이는 문이나 트인 벽으로 이어진다.
@@ -242,7 +262,7 @@ public static class World
     {
         if (dungeon) { dungeon.gameObject.SetActive(false); Object.Destroy(dungeon.gameObject); }
         dungeon = new GameObject("던전 " + seed).transform;
-        LootSpots.Clear(); PatrolPoints.Clear(); ChestSpots.Clear(); Nooks.Clear(); Doors.Clear(); Chests.Clear(); Mines.Clear(); Hides.Clear();
+        LootSpots.Clear(); PatrolPoints.Clear(); ChestSpots.Clear(); Nooks.Clear(); Doors.Clear(); Chests.Clear(); Mines.Clear(); Hides.Clear(); noWalk.Clear();
         BuiltSeed = seed;
         var r = new System.Random(seed);
         var kind = new int[GW, GD];        // 0 암반, 1 복도, 2 이상은 방 번호
@@ -385,7 +405,7 @@ public static class World
         var zoneH = new float[zones + 1]; var zoneWall = new int[zones + 1]; var zoneTint = new Color[zones + 1];
         for (int i = 0; i <= zones; i++)
         {
-            zoneH[i] = 3.0f + (float)r.NextDouble() * 1.2f;
+            zoneH[i] = 3.15f + (float)r.NextDouble() * 1.05f;
             zoneWall[i] = r.Next(2) == 0 ? TBlock : TBrick;
             float warm = (float)r.NextDouble() * 0.12f;
             zoneTint[i] = new Color(0.86f + warm, 0.84f, 0.84f - warm);
@@ -424,7 +444,7 @@ public static class World
                 WallSeg(edge + axis * (Door.Width + jamb) / 2, alongX, jamb, wallTile, wallTint);
                 Skin(Box(dungeon, "문틀 위", edge + Vector3.up * (Door.Height + RoomHeight) / 2, alongX ? new Vector3(Door.Width, RoomHeight - Door.Height, Wall) : new Vector3(Wall, RoomHeight - Door.Height, Door.Width), Color.gray), wallTile, wallTint);
                 bool hasDoor = r.NextDouble() < 0.7, startOpen = r.NextDouble() < 0.3;
-                if (hasDoor && Doors.Count < 32) Doors.Add(Door.Create(dungeon, Doors.Count, edge, alongX, startOpen));
+                if (hasDoor && Doors.Count < 32) Doors.Add(Door.Create(dungeon, Doors.Count, edge, alongX ? 0 : 90, startOpen));
             }
             if (!hole[x, z] && z >= 2 && !HasPortal(cell)) plain.Add(cell);
 
@@ -468,7 +488,7 @@ public static class World
             {
                 if (put >= 2) break;
                 if (!Free(s)) continue;
-                if (put == 0) { if (i % 2 == 0) LeanTo(s); else Wardrobe(s); } else Table(s);
+                if (put == 0) { if (i % 3 == 0) LeanTo(s); else if (i % 3 == 1) Wardrobe(s); else Loft(s); } else Table(s);
                 Use(s); put++;
             }
             slots.AddRange(mine);
@@ -497,7 +517,7 @@ public static class World
             Place(s, new Vector3(0, 0.06f, 0.5f), new Vector3(1.3f, 0.12f, 0.8f), new Color(0.50f, 0.44f, 0.22f), false);   // 짚자리
             Nooks.Add(new Spot { pos = s.pos + q * new Vector3(0, 0, 0.5f), yaw = s.yaw });
         }
-        for (int i = 0; i < (rects.Count + 1) / 2 && Pop(out var s); i++) { if (r.Next(2) == 0) LeanTo(s); else Wardrobe(s); }
+        for (int i = 0; i < (rects.Count + 1) / 2 && Pop(out var s); i++) { int pick = r.Next(3); if (pick == 0) LeanTo(s); else if (pick == 1) Wardrobe(s); else Loft(s); }
         for (int i = 0; i < rects.Count && Pop(out var s); i++)   // 장식은 방 수만큼만
         {
             double roll = r.NextDouble();
@@ -524,14 +544,16 @@ public static class World
         }
 
         // 모험가 시체: 방 안쪽 바닥에 쓰러져 있다. 뒤지면 유품이 나온다.
-        var floorCells = new List<Vector2Int>();
+        var floorCells = new List<Vector2Int>(); var spare = new List<Vector2Int>();
         for (int i = 0; i < rects.Count; i++)
             for (int x = rects[i].xMin; x < rects[i].xMax; x++) for (int z = rects[i].yMin; z < rects[i].yMax; z++)
             {
                 var cell = new Vector2Int(x, z);
-                if (!used.Contains(cell) && !HasPortal(cell) && !(x == cx && z == 2)) floorCells.Add(cell);
+                if (x == cx && z == 2) continue;
+                if (!used.Contains(cell) && !HasPortal(cell)) floorCells.Add(cell); else spare.Add(cell);
             }
-        Shuffle(floorCells, r);
+        Shuffle(floorCells, r); Shuffle(spare, r);
+        floorCells.AddRange(spare);   // 빈 칸이 모자라면 가구 옆이나 문 앞에도 쓰러져 있다
         var bodyCells = new HashSet<Vector2Int>();
         for (int i = 0; i < bodies && i < floorCells.Count; i++)
         {
@@ -641,6 +663,7 @@ public static class World
         var bounds = new Bounds(Entrance + new Vector3(0, 0, GD * Cell / 2 - 10), size);
         var sources = new List<NavMeshBuildSource>();
         NavMeshBuilder.CollectSources(bounds, 1 << 0, NavMeshCollectGeometry.PhysicsColliders, 0, new List<NavMeshBuildMarkup>(), sources);
+        sources.AddRange(noWalk);
         var settings = NavMesh.GetSettingsByID(0);
         settings.agentRadius = 0.3f;   // 문틀은 지나가고 구덩이 널빤지는 못 건너는 굵기
         settings.overrideVoxelSize = true; settings.voxelSize = 0.1f;

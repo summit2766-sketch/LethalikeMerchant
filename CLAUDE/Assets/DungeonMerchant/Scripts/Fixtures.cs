@@ -5,17 +5,19 @@ public sealed class Door : MonoBehaviour
 {
     public const int Layer = 11;   // 길 찾기에는 없는 것으로 치고, 몸과 시야는 막는다
     public const float Width = 1.3f, Height = 2.2f;
-    public int id; public bool open; public int side = 1;
+    public int id; public bool open, closet; public int side = 1;
     public Vector3 Center;
     private Transform hinge; private float swing; private bool shown;
 
-    public static Door Create(Transform parent, int id, Vector3 center, bool alongX, bool startOpen)
+    /// closet이면 옷장 문이다. 늘 바깥으로 열리고, 적이 길을 막는 문으로 치지 않는다.
+    public static Door Create(Transform parent, int id, Vector3 center, float yaw, bool startOpen, bool closet = false)
     {
         var root = new GameObject("문 " + id);
         root.transform.SetParent(parent, false);
-        root.transform.SetPositionAndRotation(center, Quaternion.Euler(0, alongX ? 0 : 90, 0));
+        root.transform.SetPositionAndRotation(center, Quaternion.Euler(0, yaw, 0));
         var d = root.AddComponent<Door>();
-        d.id = id; d.Center = center; d.open = d.shown = startOpen; d.swing = startOpen ? 1f : 0f;
+        d.id = id; d.Center = center; d.open = d.shown = startOpen; d.swing = startOpen ? 1f : 0f; d.closet = closet;
+        if (closet) d.side = -1;
         d.hinge = new GameObject("경첩").transform;
         d.hinge.SetParent(root.transform, false);
         d.hinge.localPosition = new Vector3(-Width / 2, 0, 0);
@@ -33,7 +35,7 @@ public sealed class Door : MonoBehaviour
         var knob = World.Box(d.hinge, "손잡이", Vector3.zero, new Vector3(0.08f, 0.08f, 0.22f), new Color(0.7f, 0.6f, 0.3f), false);
         knob.transform.localPosition = new Vector3(Width - 0.18f, 1.05f, 0); knob.transform.localRotation = Quaternion.identity;
         var use = panel.AddComponent<Interactable>();
-        use.kind = Interactable.DoorKind; use.id = id; use.prompt = "E  문 여닫기";
+        use.kind = Interactable.DoorKind; use.id = id; use.prompt = closet ? "E  옷장 문 여닫기" : "E  문 여닫기";
         d.Pose();
         return d;
     }
@@ -41,7 +43,7 @@ public sealed class Door : MonoBehaviour
     /// 호스트가 부른다. from 쪽에서 밀어 반대편으로 열린다.
     public void Set(bool value, Vector3 from)
     {
-        if (value && !open) side = Vector3.Dot(transform.forward, from - Center) >= 0f ? 1 : -1;
+        if (value && !open) side = closet ? -1 : Vector3.Dot(transform.forward, from - Center) >= 0f ? 1 : -1;
         open = value;
     }
 
@@ -61,7 +63,7 @@ public sealed class Door : MonoBehaviour
     {
         foreach (var d in World.Doors)
         {
-            if (d.open) continue;
+            if (d.open || d.closet) continue;
             var to = d.Center - pos; to.y = 0f;
             if (to.sqrMagnitude < 1.3f * 1.3f && Vector3.Dot(fwd, to.normalized) > 0.5f) return d;
         }

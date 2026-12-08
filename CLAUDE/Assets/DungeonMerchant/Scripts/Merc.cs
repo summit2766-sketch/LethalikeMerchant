@@ -177,6 +177,12 @@ public sealed class Merc : MonoBehaviour
     public bool Hidden => hideIndex >= 0 && hideIndex < World.Hides.Count;
     public float HiddenFor => Time.time - hideStart;
     public Vector3 HideFront => World.Hides[hideIndex].front;
+    public static bool ForceCrouch;   // 자동 점검용
+    public void ExposeHide(Vector3 from)
+    {
+        var door = Hidden ? World.Hides[hideIndex].door : null;
+        if (door && !door.open) door.Set(true, from);
+    }
 
     private void Update()
     {
@@ -228,7 +234,7 @@ public sealed class Merc : MonoBehaviour
         float dt = Time.deltaTime;
         var tier = dungeon && Game.I.ledger.tier >= 0 ? Ledger.Tiers[Game.I.ledger.tier] : Ledger.Tiers[1];
         float h = control ? Input.GetAxisRaw("Horizontal") : 0f, v = control ? Input.GetAxisRaw("Vertical") : 0f;
-        crouch = control && Input.GetKey(KeyCode.C);
+        crouch = (control && Input.GetKey(KeyCode.C)) || ForceCrouch;
         cc.height = Mathf.MoveTowards(cc.height, crouch ? CrouchHeight : StandHeight, 5f * dt);
         cc.center = Vector3.up * cc.height / 2;
         cam.transform.localPosition = Vector3.up * (cc.height - 0.18f);
