@@ -139,7 +139,7 @@ public static class Setup
 
     private static bool Depart(Game g, int quest)
     {
-        g.Request(new Req(Req.Hire, 0)); g.Request(new Req(Req.Quest, quest)); g.Request(new Req(Req.Depart));
+        g.Request(new Req(Req.Hire, Ledger.DefaultRace * 10)); g.Request(new Req(Req.Quest, quest)); g.Request(new Req(Req.Depart));
         var q = Ledger.Quests[quest];
         if (g.phase != Phase.Dungeon) { Fail("출발 실패: " + g.ledger.notice); return false; }
         int foes = q.goblins + q.orcs + q.sleepers + q.mimics;
@@ -200,10 +200,21 @@ public static class Setup
                 if (Wait(0.5)) return;
                 g.Request(new Req(Req.Depart));
                 if (g.phase != Phase.Town) { Fail("의뢰와 고용 없이 출발함"); return; }
-                g.Request(new Req(Req.Hire, 2));
-                if (l.tier == 2) { Fail("20G로 60G 용병단을 고용함"); return; }
+                if (CanDraw) Shot(me.cam, "shot_town", 1280, 720);
+                g.Request(new Req(Req.Hire, Ledger.HumanRace * 10));
+                if (me.race >= 0) { Fail("고를 수 없는 종족이 골라짐"); return; }
+                // 종족마다 체력 배율이 다르게 들어가는지
+                for (int race = 0; race < Ledger.Races.Length; race++)
+                {
+                    if (!Ledger.Races[race].selectable) continue;
+                    g.Request(new Req(Req.Hire, race * 10 + 2));
+                    if (me.race != race || me.star != 2 || g.HireCost() != Ledger.Stars[2].cost) { Fail("용병 고르기가 반영되지 않음: " + Ledger.Races[race].name); return; }
+                    log.Add(Ledger.Races[race].name + " 체력 " + Ledger.MercHp(race, 0) + " / " + Ledger.MercHp(race, 1) + " / " + Ledger.MercHp(race, 2));
+                }
+                int goldWas = l.gold;
                 if (!Depart(g, 1)) return;
-                if (me.maxHp != Ledger.Tiers[0].hp) { Fail("용병단 체력이 반영되지 않음"); return; }
+                if (l.gold != goldWas) { Fail("무료 용병인데 돈이 나감"); return; }
+                if (me.maxHp != Ledger.MercHp(Ledger.DefaultRace, 0)) { Fail("용병 체력이 반영되지 않음"); return; }
                 step++; break;
             case 2:
                 if (Wait(0.6)) return;
@@ -321,22 +332,27 @@ public static class Setup
                 if (Wait(3.5)) return;
                 if (g.phase != Phase.Town) { Fail("마을로 돌아오지 않음"); return; }
                 log.Add("귀환: 재고 " + l.stock.Count + "점, 남은 원정 " + l.expeditionsLeft + "회, 금고 " + l.gold + "G");
-                if (l.stock.Count != 2 || l.expeditionsLeft != 2 || l.tier != -1) { Fail("귀환 후 장부가 맞지 않음"); return; }
+                if (l.stock.Count != 2 || l.expeditionsLeft != 2) { Fail("귀환 후 장부가 맞지 않음"); return; }
                 if (Vector3.Distance(me.transform.position, World.TownSpawn) > 3f) { Fail("마을 위치로 돌아오지 않음"); return; }
                 g.Request(new Req(Req.List, 0));
-                if (l.stock[0].saleTimer >= 0f) { Fail("미감정 물건이 진열됨"); return; }
+                if (l.stock[0].listed) { Fail("미감정 물건이 진열됨"); return; }
                 g.Request(new Req(Req.Appraise, 0)); g.Request(new Req(Req.Appraise, 1));
-                int price = l.stock[0].price;
-                g.Request(new Req(Req.Appraise, 0));
-                if (l.stock[0].price != price) { Fail("감정을 다시 뽑을 수 있음"); return; }
-                log.Add("감정: " + Ledger.GradeNames[l.stock[0].grade] + " " + l.stock[0].price + "G, " + Ledger.GradeNames[l.stock[1].grade] + " " + l.stock[1].price + "G");
-                expected = l.gold + l.stock[0].price + l.stock[1].price;
-                g.Request(new Req(Req.List, 0)); g.Request(new Req(Req.List, 1));
+                log.Add("감정: " + Ledger.GradeNames[l.stock[0].grade] + " 기준가 " + Ledger.BasePrice(l.stock[0]) + "G, " + Ledger.GradeNames[l.stock[1].grade] + " 기준가 " + Ledger.BasePrice(l.stock[1]) + "G");
+                // 한 점은 급매로 바로 팔고, 한 점은 값을 끝까지 내려 진열한다. 가장 싼 값이면 반드시 팔린다.
+                int quick = Ledger.QuickPrice(l.stock[1]); int goldBefore = l.gold;
+                g.Request(new Req(Req.QuickSell, 1));
+                if (l.gold != goldBefore + quick || l.stock.Count != 1) { Fail("급매 대금이 맞지 않음"); return; }
+                for (int i = 0; i < 40; i++) g.Request(new Req(Req.Ask, 0, new Vector3(-1, 0, 0)));
+                if (l.stock[0].askPct != Ledger.AskMin || Ledger.SaleChance(Ledger.AskMin) != 100) { Fail("값 내리기가 맞지 않음 (" + l.stock[0].askPct + "%, 확률 " + Ledger.SaleChance(l.stock[0].askPct) + "%)"); return; }
+                if (Ledger.SaleChance(Ledger.AskMax) != 0 || Ledger.SaleChance(100) <= Ledger.SaleChance(130)) { Fail("판매 확률 곡선이 맞지 않음"); return; }
+                g.Request(new Req(Req.List, 0));
+                if (!l.stock[0].listed || l.gold != goldBefore + quick) { Fail("진열하자마자 돈이 들어옴"); return; }
+                expected = l.gold + Ledger.AskPrice(l.stock[0]);
+                log.Add("급매 +" + quick + "G, 진열 " + Ledger.AskPrice(l.stock[0]) + "G (확률 " + Ledger.SaleChance(l.stock[0].askPct) + "%)");
                 step++; break;
             case 9:
-                if (Wait(Ledger.SaleSeconds + 1.0)) return;
-                log.Add("판매 후 금고 " + l.gold + "G");
-                if (l.gold != expected || l.stock.Count != 0) { Fail("판매 대금이 맞지 않음: " + l.gold + " != " + expected); return; }
+                if (Wait(0.5)) return;
+                if (l.stock.Count != 1) { Fail("원정을 다녀오기 전에 팔림"); return; }
                 // 두 번째 원정은 낙석 함정을 밟아 전멸한다.
                 if (!Depart(g, 0)) return;
                 step++; break;
@@ -353,6 +369,8 @@ public static class Setup
                 if (Wait(3.5)) return;
                 log.Add("전멸 후: 재고 " + l.stock.Count + "점, 남은 원정 " + l.expeditionsLeft + "회, 금고 " + l.gold + "G");
                 if (g.phase != Phase.Town || l.stock.Count != 0 || l.expeditionsLeft != 1 || !me.alive) { Fail("전멸 처리가 맞지 않음"); return; }
+                if (l.gold != expected) { Fail("원정에서 돌아왔는데 진열품 대금이 맞지 않음: " + l.gold + " != " + expected); return; }
+                log.Add("원정에서 돌아오니 진열품이 팔림: 금고 " + l.gold + "G");
                 // 세 번째 원정 뒤에는 기한이 차서 출발할 수 없어야 한다.
                 if (!Depart(g, 0)) return;
                 foreach (var f in g.monsters.Values) f.Hurt(99, null);
@@ -365,7 +383,7 @@ public static class Setup
             case 14:
                 if (Wait(3.5)) return;
                 if (g.phase != Phase.Town || !l.Overdue) { Fail("기한이 차지 않음"); return; }
-                g.Request(new Req(Req.Hire, 0)); g.Request(new Req(Req.Quest, 0)); g.Request(new Req(Req.Depart));
+                g.Request(new Req(Req.Quest, 0)); g.Request(new Req(Req.Depart));
                 if (g.phase != Phase.Town) { Fail("상납 기한인데 출발함"); return; }
                 bool afford = l.gold >= l.Quota;
                 g.Request(new Req(Req.Tribute));
@@ -378,7 +396,7 @@ public static class Setup
                 {
                     if (l.tributes != 0) { Fail("돈이 모자란데 상납됨"); return; }
                     g.Request(new Req(Req.Bankrupt));
-                    if (l.expeditionsLeft != Ledger.ExpeditionsPerQuota || l.gold != 20) { Fail("파산 후 초기화되지 않음"); return; }
+                    if (l.expeditionsLeft != Ledger.ExpeditionsPerQuota || l.gold != Ledger.StartGold) { Fail("파산 후 초기화되지 않음"); return; }
                     log.Add("기한·파산 처리 확인");
                 }
                 g.EndSession(null);
@@ -486,10 +504,20 @@ public static class Setup
                 log.Add("참가자가 들어옴: 용병 " + g.mercs.Count + "명");
                 step++; break;
             case 2:
-                if (Wait(1.0)) return;
+            {
+                // 참가자가 드워프 2성을 고를 때까지 기다린다. 값은 그 사람 몫만 나간다.
+                Merc guest = null;
+                foreach (var m in g.mercs.Values) if (!m.isLocal) guest = m;
+                int dwarf = Data.IndexOf("race", "race_dwarf");
+                if (Until(guest && guest.race == dwarf && guest.star == 1, 30, "참가자의 용병 고르기")) return;
+                int goldWas = g.ledger.gold;
                 if (!Depart(g, 1)) return;
+                if (g.ledger.gold != goldWas - Ledger.Stars[1].cost) { NetFail("인당 고용비가 맞지 않음: " + goldWas + " → " + g.ledger.gold); return; }
+                if (guest.maxHp != Ledger.MercHp(dwarf, 1) || me.maxHp != Ledger.MercHp(Ledger.DefaultRace, 0)) { NetFail("종족별 체력이 맞지 않음"); return; }
+                log.Add("참가자 드워프 2성(체력 " + guest.maxHp + "), 호스트 1성(체력 " + me.maxHp + "), 고용비 " + (goldWas - g.ledger.gold) + "G");
                 log.Add("출발 " + MapLine(g));
                 step++; break;
+            }
             case 3:
             {
                 bool held = false;
@@ -527,6 +555,7 @@ public static class Setup
                 if (g.phase == Phase.Menu && g.menuNotice != null) { step = 0; wait = 0; return; }   // 호스트가 아직 안 떴으면 다시 시도
                 if (Until(g.phase == Phase.Town && me, 240, "마을 입장")) return;
                 log.Add("마을에 들어옴: 용병 " + g.mercs.Count + "명, 금고 " + g.ledger.gold + "G");
+                g.Request(new Req(Req.Hire, Data.IndexOf("race", "race_dwarf") * 10 + 1));
                 step++; break;
             case 2:
                 if (Until(g.phase == Phase.Dungeon && g.loot.Count > 0 && g.monsters.Count > 0, 120, "던전 출발")) return;
@@ -534,6 +563,7 @@ public static class Setup
             case 3:
                 if (Wait(1.5)) return;
                 log.Add("도착 " + MapLine(g));
+                if (me.race != Data.IndexOf("race", "race_dwarf") || me.star != 1 || me.maxHp != Ledger.MercHp(me.race, 1)) { NetFail("내가 고른 용병이 반영되지 않음 (종족 " + me.race + ", 성급 " + me.star + ", 체력 " + me.maxHp + ")"); return; }
                 if (World.Doors.Count == 0) { NetFail("참가자 쪽에 문이 없음"); return; }
                 doorWas = World.Doors[0].open;
                 me.Teleport(World.Doors[0].Center + new Vector3(0.6f, 0.1f, 0.6f));

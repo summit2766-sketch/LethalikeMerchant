@@ -1,0 +1,5 @@
+﻿id,name_ko,note_ko,is_selectable,hp_mult,speed_mult,stamina_mult,jump_mult,height_mult,bulk_mult,is_one_slot_all,is_price_sight,has_big_ears,skin_hex,nose_m
+race_human,인간,기준이 되는 몸. 지금은 고를 수 없다,0,1,1,1,1,1,1,0,0,0,e6b894,0.07
+race_elf,엘프,빠르고 오래 달리고 높이 뛴다 · 체력은 인간의 절반,1,0.5,1.2,1.5,1.2,1.05,0.85,0,0,1,f0d8c0,0.06
+race_dwarf,드워프,큰 장물도 한 칸에 넣는다 · 체력 2배 · 키 60% · 속도 80%,1,2,0.8,1,1,0.6,1.15,1,0,0,d9a27a,0.10
+race_goblin,고블린,체력·속도·기력·덩치 모두 절반 · 주운 장물의 값을 바로 안다,1,0.5,0.5,0.5,0.71,0.5,0.5,0,1,1,6a9e40,0.16

@@ -11,7 +11,7 @@ public sealed class Game : MonoBehaviour
     public static Game I;
 
     public Phase phase = Phase.Menu;
-    public Ledger ledger = new Ledger();
+    public Ledger ledger;
     public int serial;   // 원정 차수. 바뀌면 이전 원정의 장물과 적을 모두 버린다.
     public int mapSeed;  // 이번 던전의 씨앗. 참가자도 같은 숫자로 같은 던전을 짓는다.
     private int nextLootId;
@@ -36,6 +36,7 @@ public sealed class Game : MonoBehaviour
     private static void Boot()
     {
         if (I) return;
+        Data.Preload();
         var go = new GameObject("던전 상인");
         DontDestroyOnLoad(go);
         go.AddComponent<Game>();
@@ -46,6 +47,7 @@ public sealed class Game : MonoBehaviour
     private void Awake()
     {
         I = this;
+        ledger = new Ledger();
         Physics.IgnoreLayerCollision(Merc.Layer, Loot.Layer);
         Physics.IgnoreLayerCollision(Merc.Layer, Merc.CorpseLayer);
         foreach (var c in FindObjectsByType<Camera>(FindObjectsSortMode.None)) c.gameObject.SetActive(false);   // 씬에 남은 기본 카메라
@@ -124,9 +126,12 @@ public sealed class Game : MonoBehaviour
         bool mine = id == Net.LocalId;
         var m = Merc.Create(id, mine, SpawnPoint(id));
         mercs[id] = m;
-        if (Net.IsHost && InDungeon && ledger.tier >= 0)
+        if (Net.IsHost && InDungeon)
         {
-            int hp = Ledger.Tiers[ledger.tier].hp;
+            // 원정 도중에 들어온 사람은 값을 치르지 않은 1성으로 합류한다.
+            if (m.race < 0) m.race = Ledger.DefaultRace;
+            m.star = 0;
+            int hp = Ledger.MercHp(m.race, m.star);
             m.SetAuthoritative(hp, hp, true, -1, -1, -1, -1);
         }
         if (mine)
@@ -162,7 +167,6 @@ public sealed class Game : MonoBehaviour
 
     private void HostUpdate()
     {
-        ledger.Tick(Time.deltaTime);
         if (phase == Phase.Dungeon)
         {
             bool anyAlive = false;
@@ -197,8 +201,9 @@ public sealed class Game : MonoBehaviour
 
     private void BeginExpedition()
     {
-        if (!ledger.Depart()) return;
-        var quest = Ledger.Quests[ledger.quest]; var tier = Ledger.Tiers[ledger.tier];
+        if (!ledger.Depart(HireCost())) return;
+        var quest = Ledger.Quests[ledger.quest];
+        foreach (var m in mercs.Values) if (m.race < 0) { m.race = Ledger.DefaultRace; m.star = 0; }
         serial++;
         ClearExpedition();
 
@@ -212,7 +217,8 @@ public sealed class Game : MonoBehaviour
             int pick = rng.Next(spots.Count); var p = spots[pick]; spots.RemoveAt(pick);
             // 깊이 들어갈수록 두 손으로 들어야 하는 큰 장물이 많다.
             float depth = Mathf.Clamp01(Vector3.Distance(p, World.Entrance) / (World.GD * World.Cell));
-            SpawnLoot(RollKind(depth, quest.bigChance), p, Vector3.zero);
+            bool big = rng.NextDouble() < quest.bigChance * (0.3f + 1.4f * depth);
+            SpawnLoot(Loot.Roll(rng, Loot.FloorWeight, big), p, Vector3.zero);
         }
 
         int foe = 0;
@@ -234,23 +240,24 @@ public sealed class Game : MonoBehaviour
             monsters[foe] = Monster.Create(foe, Monster.Mimic, s.pos, s.yaw, true);
         }
 
-        foreach (var m in mercs.Values) m.SetAuthoritative(tier.hp, tier.hp, true, -1, -1, -1, -1);
+        foreach (var m in mercs.Values) { int hp = Ledger.MercHp(m.race, m.star); m.SetAuthoritative(hp, hp, true, -1, -1, -1, -1); }
         World.Wagon.ResetOpen();
         SetPhase(Phase.Dungeon);
-        Banner(quest.name + " — " + tier.name);
+        Banner(quest.name);
     }
 
-    private int RollKind(float depth, float bigChance)
+    /// 지금 모인 사람들이 고른 용병 값의 합. 출발할 때 금고에서 나간다.
+    public int HireCost()
     {
-        double roll = rng.NextDouble();
-        if (rng.NextDouble() < bigChance * (0.3f + 1.4f * depth)) return roll < 0.4 ? Loot.Plate : roll < 0.7 ? Loot.Jar : Loot.Reliquary;
-        return roll < 0.25 ? Loot.Ring : roll < 0.45 ? Loot.Candle : roll < 0.65 ? Loot.Sword : roll < 0.85 ? Loot.Purse : Loot.Goblet;
+        int cost = 0;
+        foreach (var m in mercs.Values) if (m.race >= 0) cost += Ledger.Stars[Mathf.Clamp(m.star, 0, Ledger.Stars.Length - 1)].cost;
+        return cost;
     }
 
     public Loot SpawnLoot(int kind, Vector3 pos, Vector3 velocity)
     {
         int id = nextLootId++;
-        var l = loot[id] = Loot.Create(id, kind, pos, Loot.Defs[kind].maxDurability);
+        var l = loot[id] = Loot.Create(id, kind, pos, Loot.Defs[kind].maxDurability, Ledger.RollGrade(rng), Ledger.RollSwing(rng));
         if (velocity != Vector3.zero) l.body.linearVelocity = velocity;
         return l;
     }
@@ -260,12 +267,13 @@ public sealed class Game : MonoBehaviour
         int cargo = 0;
         if (returned)
             foreach (var l in loot.Values)
-                if (l.state == Loot.St.World && World.Wagon.Contains(l.transform.position)) { ledger.AddCargo(l.kind, l.durability); cargo++; }
-        ledger.EndExpedition();
+                if (l.state == Loot.St.World && World.Wagon.Contains(l.transform.position)) { ledger.AddCargo(l.kind, l.durability, l.grade, l.swing, l.known); cargo++; }
+        string sales = ledger.EndExpedition(rng);
         ClearExpedition();
-        foreach (var m in mercs.Values) m.SetAuthoritative(10, 10, true, -1, -1, -1, -1);
+        foreach (var m in mercs.Values) m.SetAuthoritative(Merc.TownHp, Merc.TownHp, true, -1, -1, -1, -1);
         SetPhase(Phase.Town);
         string result = returned ? "귀환했다. 화물 " + cargo + "점이 상점에 들어왔다." : "전멸했다. 이번 원정의 화물은 없다.";
+        if (sales != "") result += " " + sales;
         Banner(ledger.Overdue ? result + " 상납 기한이다." : result + " 남은 원정 " + ledger.expeditionsLeft + "회.");
     }
 
@@ -366,11 +374,20 @@ public sealed class Game : MonoBehaviour
         {
             switch (r.type)
             {
-                case Req.Hire: ledger.Hire(r.a); break;
+                case Req.Hire:
+                {
+                    int race = r.a / 10, star = r.a % 10;
+                    if (race < 0 || race >= Ledger.Races.Length || !Ledger.Races[race].selectable || star >= Ledger.Stars.Length) break;
+                    m.race = race; m.star = star;
+                    ledger.notice = (m.Seat + 1) + "P: " + Ledger.Races[race].name + " " + Ledger.StarText(star) + " 용병을 골랐다. 출발할 때 " + Ledger.Stars[star].cost + "G를 낸다.";
+                    break;
+                }
                 case Req.Quest: ledger.SelectQuest(r.a); break;
                 case Req.Depart: BeginExpedition(); break;
-                case Req.Appraise: ledger.Appraise(r.a, rng); break;
+                case Req.Appraise: ledger.Appraise(r.a); break;
                 case Req.List: ledger.List(r.a); break;
+                case Req.Ask: ledger.ChangeAsk(r.a, Mathf.RoundToInt(r.p.x)); break;
+                case Req.QuickSell: ledger.QuickSell(r.a); break;
                 case Req.Tribute: ledger.PayTribute(); break;
                 case Req.Bankrupt: ledger.Bankrupt(); break;
             }
@@ -383,7 +400,8 @@ public sealed class Game : MonoBehaviour
             case Req.Pickup:
                 if (!item || item.state != Loot.St.World || m.twoHanded >= 0) return;
                 if (Vector3.Distance(item.transform.position, m.Chest) > Merc.Reach + 1.5f) return;
-                if (item.Info.twoHanded)
+                if (Ledger.Races[m.race < 0 ? Ledger.HumanRace : m.race].priceSight) item.known = true;
+                if (item.Info.twoHanded && !Ledger.Races[m.race < 0 ? Ledger.HumanRace : m.race].oneSlot)   // 힘센 종족은 큰 장물도 허리띠 칸에 넣는다
                 {
                     item.Hold(sender, Loot.TwoHandSlot);
                     m.SetAuthoritative(m.hp, m.maxHp, true, m.slots[1], m.slots[2], m.slots[3], item.id);
@@ -431,20 +449,18 @@ public sealed class Game : MonoBehaviour
                 var chest = World.Chests[r.a];
                 if (chest.opened || Vector3.Distance(chest.transform.position, m.transform.position) > 4f) return;
                 chest.opened = true;
-                for (int n = chest.body ? rng.Next(1, 4) : rng.Next(1, 3); n > 0; n--)
+                int lo = Data.I(chest.body ? "dungeon.body_items_min" : "dungeon.chest_items_min"), hi = Data.I(chest.body ? "dungeon.body_items_max" : "dungeon.chest_items_max");
+                for (int n = rng.Next(lo, Mathf.Max(lo, hi) + 1); n > 0; n--)
                 {
-                    double roll = rng.NextDouble();
                     if (chest.body)
                     {
                         // 모험가의 유품: 주머니, 반지, 가끔은 아직 쓸 만한 검
-                        int relic = roll < 0.30 ? Loot.Purse : roll < 0.50 ? Loot.Ring : roll < 0.65 ? Loot.Candle : roll < 0.80 ? Loot.Goblet : Loot.Sword;
                         float turn = (float)rng.NextDouble() * 360f;
-                        SpawnLoot(relic, chest.transform.position + Vector3.up * 0.6f, Quaternion.Euler(0, turn, 0) * Vector3.forward * 1.3f + Vector3.up * 2.8f);
+                        SpawnLoot(Loot.Roll(rng, Loot.BodyWeight), chest.transform.position + Vector3.up * 0.6f, Quaternion.Euler(0, turn, 0) * Vector3.forward * 1.3f + Vector3.up * 2.8f);
                         continue;
                     }
-                    int kind = roll < 0.35 ? Loot.Purse : roll < 0.60 ? Loot.Goblet : roll < 0.80 ? Loot.Ring : Loot.Candle;
                     var toss = chest.transform.forward * 1.6f + Vector3.up * 3.2f + chest.transform.right * (float)(rng.NextDouble() - 0.5) * 2f;
-                    SpawnLoot(kind, chest.transform.position + Vector3.up * 0.75f, toss);
+                    SpawnLoot(Loot.Roll(rng, Loot.ChestWeight), chest.transform.position + Vector3.up * 0.75f, toss);
                 }
                 break;
 
@@ -505,13 +521,14 @@ public sealed class Game : MonoBehaviour
             w.WriteValueSafe((short)m.slots[1]); w.WriteValueSafe((short)m.slots[2]); w.WriteValueSafe((short)m.slots[3]);
             w.WriteValueSafe((short)m.twoHanded);
             w.WriteValueSafe(m.pushSerial); w.WriteValueSafe(m.push);
+            w.WriteValueSafe((sbyte)m.race); w.WriteValueSafe((byte)m.star);
         }
 
         w.WriteValueSafe((short)loot.Count);
         foreach (var l in loot.Values)
         {
             w.WriteValueSafe((short)l.id); w.WriteValueSafe((byte)l.kind); w.WriteValueSafe((byte)l.state);
-            w.WriteValueSafe((byte)l.durability); w.WriteValueSafe(l.holder); w.WriteValueSafe((byte)l.slot);
+            w.WriteValueSafe((byte)l.durability); w.WriteValueSafe((byte)l.grade); w.WriteValueSafe((byte)l.swing); w.WriteValueSafe(l.holder); w.WriteValueSafe((byte)l.slot);
             w.WriteValueSafe(l.transform.position); w.WriteValueSafe(l.transform.rotation);
         }
 
@@ -565,6 +582,8 @@ public sealed class Game : MonoBehaviour
             m.SetAuthoritative(hp, maxHp, alive, s1, s2, s3, two);
             r.ReadValueSafe(out byte pushSerial); r.ReadValueSafe(out Vector3 push);
             m.SetPush(pushSerial, push, !added);
+            r.ReadValueSafe(out sbyte race); r.ReadValueSafe(out byte star);
+            m.race = race; m.star = star;
         }
         goneMercs.Clear();
         foreach (var id in mercs.Keys) if (!seenMercs.Contains(id)) goneMercs.Add(id);
@@ -575,9 +594,9 @@ public sealed class Game : MonoBehaviour
         for (int i = 0; i < lootCount; i++)
         {
             r.ReadValueSafe(out short id); r.ReadValueSafe(out byte kind); r.ReadValueSafe(out byte st);
-            r.ReadValueSafe(out byte dur); r.ReadValueSafe(out ulong holder); r.ReadValueSafe(out byte slot);
+            r.ReadValueSafe(out byte dur); r.ReadValueSafe(out byte grade); r.ReadValueSafe(out byte swing); r.ReadValueSafe(out ulong holder); r.ReadValueSafe(out byte slot);
             r.ReadValueSafe(out Vector3 pos); r.ReadValueSafe(out Quaternion rot);
-            if (!loot.TryGetValue(id, out var l)) loot[id] = l = Loot.Create(id, kind, pos, dur);
+            if (!loot.TryGetValue(id, out var l)) loot[id] = l = Loot.Create(id, kind, pos, dur, grade, swing);
             seenIds.Add(id);
             l.durability = dur;
             l.ApplyNet((Loot.St)st, holder, slot, pos, rot);

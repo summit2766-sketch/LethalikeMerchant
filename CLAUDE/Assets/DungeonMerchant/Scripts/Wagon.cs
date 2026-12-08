@@ -4,7 +4,8 @@ using UnityEngine;
 /// 귀환할 때 짐칸 안에 남아 있는 물건만 상점 재고가 된다.
 public sealed class Wagon : MonoBehaviour
 {
-    public const float BedTop = 0.6f, HalfWidth = 1.2f, HalfLength = 1.8f, RampLength = 2.2f, FoldSeconds = 1.2f;
+    public const float BedTop = 0.6f, RampLength = 2.2f, FoldSeconds = 1.2f;
+    public static readonly float Scale = Data.F("wagon.size_mult"), HalfWidth = 1.2f * Scale, HalfLength = 1.8f * Scale;
     public bool closed;
     private float fold;            // 0 = 내려온 경사로, 1 = 접힌 뒷벽
     private Rigidbody rampBody;
@@ -23,7 +24,7 @@ public sealed class Wagon : MonoBehaviour
         World.Box(t, "오른쪽 난간", pos + new Vector3(HalfWidth + 0.05f, BedTop + 0.35f, 0), new Vector3(0.1f, 0.7f, HalfLength * 2), dark);
         World.Box(t, "앞 난간", pos + new Vector3(0, BedTop + 0.35f, -HalfLength - 0.05f), new Vector3(HalfWidth * 2 + 0.2f, 0.7f, 0.1f), dark);
         for (int i = 0; i < 4; i++)
-            World.Box(t, "바퀴", pos + new Vector3((i % 2 == 0 ? -1 : 1) * (HalfWidth + 0.2f), 0.4f, (i < 2 ? -1 : 1) * 1.1f), new Vector3(0.15f, 0.8f, 0.8f), dark, false);
+            World.Box(t, "바퀴", pos + new Vector3((i % 2 == 0 ? -1 : 1) * (HalfWidth + 0.2f), 0.4f, (i < 2 ? -1 : 1) * 1.1f * Scale), new Vector3(0.15f, 0.8f, 0.8f), dark, false);
         World.Box(t, "끌채", pos + new Vector3(0, 0.45f, -HalfLength - 1.2f), new Vector3(0.15f, 0.12f, 2.2f), dark, false);
 
         var lever = World.Box(t, "출발 레버", pos + new Vector3(-HalfWidth - 0.6f, 0.65f, -HalfLength + 0.2f), new Vector3(0.22f, 1.3f, 0.22f), new Color(0.75f, 0.15f, 0.12f));

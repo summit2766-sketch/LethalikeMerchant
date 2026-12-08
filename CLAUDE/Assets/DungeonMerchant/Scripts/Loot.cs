@@ -15,19 +15,53 @@ public sealed class Loot : MonoBehaviour
         public Vector3 size; public Color color;
     }
 
-    public static readonly Def[] Defs =
-    {
-        new Def { name = "은반지",        weight = 0.5f, price = new[] { 18, 28, 42 },    size = new Vector3(0.20f, 0.10f, 0.20f), color = new Color(0.85f, 0.85f, 0.90f) },
-        new Def { name = "은촛대",        weight = 2f,   price = new[] { 25, 40, 60 },    size = new Vector3(0.18f, 0.45f, 0.18f), color = new Color(0.70f, 0.72f, 0.60f) },
-        new Def { name = "유품 검",       weight = 3f,   price = new[] { 24, 36, 54 },    size = new Vector3(0.09f, 0.09f, 1.00f), color = new Color(0.55f, 0.60f, 0.70f), weapon = true, maxDurability = 12 },
-        new Def { name = "의식용 흉갑",   weight = 14f,  price = new[] { 70, 100, 150 },  size = new Vector3(0.70f, 0.80f, 0.45f), color = new Color(0.75f, 0.55f, 0.20f), twoHanded = true },
-        new Def { name = "봉인된 공물궤", weight = 20f,  price = new[] { 85, 125, 190 },  size = new Vector3(0.90f, 0.60f, 0.60f), color = new Color(0.55f, 0.20f, 0.25f), twoHanded = true },
-        new Def { name = "유리 성배",     weight = 1f,   price = new[] { 55, 85, 130 },   size = new Vector3(0.16f, 0.30f, 0.16f), color = new Color(0.55f, 0.85f, 0.90f), fragile = true, maxDurability = 100 },
-        new Def { name = "금화 주머니",   weight = 1.5f, price = new[] { 30, 45, 65 },    size = new Vector3(0.24f, 0.22f, 0.24f), color = new Color(0.90f, 0.72f, 0.20f) },
-        new Def { name = "도자기 항아리", weight = 9f,   price = new[] { 90, 140, 210 },  size = new Vector3(0.50f, 0.65f, 0.50f), color = new Color(0.80f, 0.50f, 0.35f), twoHanded = true, fragile = true, maxDurability = 100 },
-    };
-    public const int Ring = 0, Candle = 1, Sword = 2, Plate = 3, Reliquary = 4, Goblet = 5, Purse = 6, Jar = 7;
+    /// 장물 종류. Resources/Data/item.csv에서 읽는다.
+    public static readonly Def[] Defs = LoadDefs();
+    public static readonly float[] FloorWeight, ChestWeight, BodyWeight;
+    public static readonly int Ring = Data.IndexOf("item", "item_ring"), Plate = Data.IndexOf("item", "item_plate"), Jar = Data.IndexOf("item", "item_jar");
 
+    static Loot()
+    {
+        var rows = Data.Table("item");
+        FloorWeight = new float[rows.Count]; ChestWeight = new float[rows.Count]; BodyWeight = new float[rows.Count];
+        for (int i = 0; i < rows.Count; i++) { FloorWeight[i] = rows[i].F("floor_weight"); ChestWeight[i] = rows[i].F("chest_weight"); BodyWeight[i] = rows[i].F("body_weight"); }
+    }
+
+    private static Def[] LoadDefs()
+    {
+        var rows = Data.Table("item"); var list = new Def[rows.Count];
+        float scale = Data.F("item.size_mult");
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var r = rows[i];
+            list[i] = new Def
+            {
+                name = r.S("name_ko"), weight = r.F("weight_kg"), twoHanded = r.B("is_two_handed"), weapon = r.B("is_weapon"), fragile = r.B("is_fragile"),
+                maxDurability = r.I("max_durability"), price = new[] { r.I("price_low_g"), r.I("price_mid_g"), r.I("price_high_g") },
+                size = new Vector3(r.F("size_x_m"), r.F("size_y_m"), r.F("size_z_m")) * scale, color = r.C("color_hex"),
+            };
+        }
+        return list;
+    }
+
+    /// 가중치에 따라 종류 하나를 뽑는다. want가 있으면 두 손 장물 여부가 맞는 것 중에서만 뽑는다.
+    public static int Roll(System.Random rng, float[] weight, bool? bigOnly = null)
+    {
+        float total = 0f;
+        for (int i = 0; i < Defs.Length; i++) if (bigOnly == null || Defs[i].twoHanded == bigOnly) total += weight[i];
+        if (total <= 0f) return bigOnly == null ? 0 : Roll(rng, weight);
+        double roll = rng.NextDouble() * total;
+        for (int i = 0; i < Defs.Length; i++)
+        {
+            if (bigOnly != null && Defs[i].twoHanded != bigOnly) continue;
+            roll -= weight[i];
+            if (roll < 0) return i;
+        }
+        return 0;
+    }
+
+    public int grade, swing = 100;   // 등급과 값 흔들림. 주울 때 이미 정해져 있고 감정해야 드러난다
+    public bool known;               // 값을 알아보는 용병이 한 번 쥐었다. 상점에 감정된 채로 들어온다
     public int id, kind, durability, slot;
     public St state;
     public ulong holder, lastHolder;
@@ -37,7 +71,7 @@ public sealed class Loot : MonoBehaviour
 
     public Def Info => Defs[kind];
 
-    public static Loot Create(int id, int kind, Vector3 pos, int durability)
+    public static Loot Create(int id, int kind, Vector3 pos, int durability, int grade = 0, int swing = 100)
     {
         var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
         go.name = "장물 " + id + " " + Defs[kind].name;
@@ -45,7 +79,7 @@ public sealed class Loot : MonoBehaviour
         go.transform.position = pos;
         go.transform.localScale = Defs[kind].size;
         var l = go.AddComponent<Loot>();
-        l.id = id; l.kind = kind; l.durability = durability; l.netPos = pos; l.armed = Time.time + 1.2f;
+        l.id = id; l.kind = kind; l.durability = durability; l.grade = grade; l.swing = swing; l.netPos = pos; l.armed = Time.time + 1.2f;
         l.hit = go.GetComponent<Collider>();
         l.skin = go.GetComponent<Renderer>();
         l.skin.sharedMaterial = World.Mat(Defs[kind].color);

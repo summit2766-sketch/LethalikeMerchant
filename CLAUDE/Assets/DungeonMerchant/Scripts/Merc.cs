@@ -6,14 +6,36 @@ using UnityEngine;
 public sealed class Merc : MonoBehaviour
 {
     public const int Layer = 8, CorpseLayer = 12, Slots = 4;
-    public const float WalkSpeed = 3.2f, SprintSpeed = 5.2f, CrouchSpeed = 1.6f, StandHeight = 1.8f, CrouchHeight = 1.1f, ProneHeight = 0.5f, ProneSpeed = 0.9f;
+    // 몸과 빛의 수치는 모두 Resources/Data/config.csv의 player.* 와 light.* 값이다. 인간 기준이고, 던전에서는 종족·성급 배율이 곱해진다.
+    public static readonly float WalkSpeed = Data.F("player.walk_speed_mps"), SprintSpeed = Data.F("player.sprint_speed_mps"), CrouchSpeed = Data.F("player.crouch_speed_mps"), ProneSpeed = Data.F("player.prone_speed_mps");
+    public static readonly float StandHeight = Data.F("player.stand_height_m"), CrouchHeight = Data.F("player.crouch_height_m"), ProneHeight = Data.F("player.prone_height_m");
+    public static readonly float JumpSpeed = Data.F("player.jump_speed_mps"), Gravity = Data.F("player.gravity_mps2"), BobScale = Data.F("player.bob_mult");
+    public static readonly float Reach = Data.F("player.reach_m"), ShoveCooldown = Data.F("player.shove_cooldown_sec"), CarrySlow = Data.F("player.carry_slow_kg");
+    public static readonly float StaminaRecover = Data.F("player.stamina_recover_per_sec"), StaminaDelay = Data.F("player.stamina_recover_delay_sec");
+    public static readonly int TownHp = Data.I("player.town_hp");
     // 밝기. 횃불을 넣으면 DarkSight 거리 안쪽 윤곽만 겨우 보이고 그 너머는 안개에 묻힌다.
-    public const float TorchRange = 9f, TorchPower = 1.45f, TorchFog = 0.095f, DarkSight = 4.5f, DarkFog = 0.3f;
+    public static readonly float TorchRange = Data.F("light.torch_range_m"), TorchPower = Data.F("light.torch_power"), TorchFog = Data.F("light.torch_fog");
+    public static readonly float DarkSight = Data.F("light.dark_sight_m"), DarkPower = Data.F("light.dark_power"), DarkFog = Data.F("light.dark_fog"), AdaptSeconds = Data.F("light.adapt_sec");
+    public static readonly Color[] SeatColors = { Data.C("player.color_p1_hex"), Data.C("player.color_p2_hex"), Data.C("player.color_p3_hex"), Data.C("player.color_p4_hex") };
     private float fogNow = 0.095f;
-    public const float JumpSpeed = 4.8f;   // 0.8m쯤 뛰어오른다. 궤짝(0.55m)을 딛고 선반(1.1m)에 오를 수 있는 높이
     private float airborne; private bool lay;   // 바로 전까지 엎드려 있었는지
-    public const float BobScale = 0.7f;   // 걷고 뛸 때 화면 흔들림 세기
-    public const float Reach = 2.6f, AdaptSeconds = 2.7f, ShoveCooldown = 1.0f;
+
+    // 고른 용병. 호스트가 정한다. race가 -1이면 아직 안 골랐다.
+    public int race = -1, star;
+    private int look = -1;   // 지금 입고 있는 겉모습 (종족과 자리 번호)
+    /// 몇 번째 플레이어인가 (0이 1P). 옷 색이 이 번호로 정해진다.
+    public int Seat { get { int i = 0; foreach (var key in Game.I.mercs.Keys) { if (key == id) break; i++; } return Mathf.Min(i, SeatColors.Length - 1); } }
+    /// 던전 안에서는 고른 종족의 몸이고, 마을에서는 상인(인간)이다.
+    public Ledger.Race Body => Ledger.Races[Game.I.InDungeon && race >= 0 ? race : Ledger.HumanRace];
+    public Ledger.Star Rank => Ledger.Stars[Game.I.InDungeon && race >= 0 ? Mathf.Clamp(star, 0, Ledger.Stars.Length - 1) : Mathf.Min(1, Ledger.Stars.Length - 1)];
+    public float Tall => Body.height;
+
+    private Puppet.Style Style()
+    {
+        var b = Body; var st = Puppet.Human;
+        st.height *= b.height; st.bulk *= b.bulk; st.skin = b.skin; st.ears = b.ears; st.nose = b.nose; st.cloth = SeatColors[Seat];
+        return st;
+    }
 
     public ulong id; public bool isLocal;
     // 호스트가 정하는 값
@@ -33,7 +55,7 @@ public sealed class Merc : MonoBehaviour
     private bool exhausted, wasGrounded = true; private int lastBeat;
     private Vector3 lastPos, handBob, knock;
 
-    public Vector3 Chest => transform.position + Vector3.up * (crouch ? 0.7f : 1.3f);
+    public Vector3 Chest => transform.position + Vector3.up * (prone ? 0.25f : (crouch ? 0.7f : 1.3f) * Tall);
 
     public static Merc Create(ulong id, bool local, Vector3 pos)
     {
@@ -46,7 +68,7 @@ public sealed class Merc : MonoBehaviour
         if (local)
         {
             m.cc = go.AddComponent<CharacterController>();
-            m.cc.height = StandHeight; m.cc.radius = 0.35f; m.cc.center = Vector3.up * StandHeight / 2; m.cc.stepOffset = 0.35f; m.cc.slopeLimit = 50f; m.cc.minMoveDistance = 0f;
+            m.cc.height = StandHeight; m.cc.radius = 0.35f; m.cc.center = Vector3.up * StandHeight / 2; m.cc.stepOffset = 0.3f; m.cc.slopeLimit = 50f; m.cc.minMoveDistance = 0f;
             var eye = new GameObject("눈");
             eye.transform.SetParent(go.transform, false);
             eye.transform.localPosition = Vector3.up * (StandHeight - 0.18f);
@@ -61,7 +83,7 @@ public sealed class Merc : MonoBehaviour
         }
         else
         {
-            m.puppet = new Puppet(go.transform, Puppet.Human);
+            m.puppet = new Puppet(go.transform, Puppet.Human);   // 첫 프레임에 자리 번호에 맞는 옷으로 다시 입는다
             m.torch = NewLight(go.transform, new Vector3(-0.4f, 1.5f, 0.5f), flame, TorchRange, TorchPower, true);
         }
         return m;
@@ -126,14 +148,14 @@ public sealed class Merc : MonoBehaviour
         corpse.layer = CorpseLayer;
         corpse.transform.SetPositionAndRotation(transform.position, transform.rotation);
         var cap = corpse.AddComponent<CapsuleCollider>();
-        cap.center = Vector3.up * 0.9f; cap.height = 1.8f; cap.radius = 0.3f;
+        cap.center = Vector3.up * 0.9f * Tall; cap.height = Mathf.Max(0.6f, 1.8f * Tall); cap.radius = 0.3f;
         var rb = corpse.AddComponent<Rigidbody>();
         rb.mass = 60f; rb.angularDamping = 0.4f;
         bool flung = Time.time - pushTime < 0.6f;
         rb.linearVelocity = (flung ? push : transform.forward * 1.5f) + Vector3.up * 2f;
         rb.angularVelocity = Random.insideUnitSphere * (flung ? 10f : 4f);
         if (puppet != null) puppet.root.SetParent(corpse.transform, false);
-        else new Puppet(corpse.transform, Puppet.Human).Animate(0f, 0.02f);
+        else new Puppet(corpse.transform, Style()).Animate(0f, 0.02f);
         if (cc) cc.enabled = false;
         deadTime = 0f;
         Sfx.Play(Sfx.Thud, Chest, 1f, 0.8f);
@@ -145,7 +167,7 @@ public sealed class Merc : MonoBehaviour
         if (corpse) Destroy(corpse);
         corpse = null;
         if (cc) cc.enabled = true;
-        if (isLocal && cam) { cam.transform.localPosition = Vector3.up * (StandHeight - 0.18f); pitch = 0f; }
+        if (isLocal && cam) { cam.transform.localPosition = Vector3.up * (StandHeight - 0.18f) * Tall; pitch = 0f; }
     }
 
     private void OnDestroy() { if (corpse) Destroy(corpse); }
@@ -161,7 +183,7 @@ public sealed class Merc : MonoBehaviour
     public Vector3 HandPos(bool both)
     {
         if (isLocal && alive) return cam.transform.TransformPoint((both ? new Vector3(0f, -0.45f, 0.8f) : new Vector3(0.32f, -0.28f, 0.6f)) + handBob * (both ? 1.6f : 1f));
-        return transform.TransformPoint(both ? new Vector3(0f, 1.05f, 0.6f) : new Vector3(0.3f, 1.15f, 0.45f));
+        return transform.TransformPoint(both ? new Vector3(0f, 1.05f * Tall, 0.6f) : new Vector3(0.3f, 1.15f * Tall, 0.45f));
     }
 
     public Quaternion HandRot(bool weapon)
@@ -202,9 +224,16 @@ public sealed class Merc : MonoBehaviour
             transform.SetPositionAndRotation(Vector3.Lerp(transform.position, netPos, k), Quaternion.Euler(0, yaw, 0));
             var step = transform.position - lastPos; step.y = 0f; lastPos = transform.position;
             if (dt > 0f) pace = Mathf.Lerp(pace, step.magnitude / dt, 1f - Mathf.Exp(-10f * dt));
+            int nowLook = (Game.I.InDungeon ? race + 1 : 0) * 10 + Seat;
+            if (nowLook != look && alive)
+            {
+                look = nowLook;
+                Destroy(puppet.root.gameObject);
+                puppet = new Puppet(transform, Style());
+            }
             puppet.torchProp.SetActive(alive && torchLit);
             puppet.Animate(alive ? pace : 0f, dt, alive && (crouch || prone));
-            if (alive && prone) { puppet.root.localRotation = Quaternion.Euler(82f, 0, 0); puppet.root.localPosition = Vector3.up * 0.28f; }
+            if (alive && prone) { puppet.root.localRotation = Quaternion.Euler(82f, 0, 0); puppet.root.localPosition = Vector3.up * 0.28f * Tall; }
             if (alive && puppet.Stepped && !crouch) Sfx.Play(Sfx.Step, transform.position, pace > 4f ? 0.8f : 0.45f, 1f, 16f);
             torch.enabled = alive && torchLit;
             torch.intensity = Flicker();
@@ -236,7 +265,8 @@ public sealed class Merc : MonoBehaviour
     private void Move(bool control, bool dungeon)
     {
         float dt = Time.deltaTime;
-        var tier = dungeon && Game.I.ledger.tier >= 0 ? Ledger.Tiers[Game.I.ledger.tier] : Ledger.Tiers[1];
+        var body = Body; var rank = Rank; float tall = body.height;
+        float stand = StandHeight * tall, squat = CrouchHeight * tall, flat = Mathf.Min(ProneHeight, squat);
         float h = control ? Input.GetAxisRaw("Horizontal") : 0f, v = control ? Input.GetAxisRaw("Vertical") : 0f;
         crouch = (control && Input.GetKey(KeyCode.C)) || ForceCrouch;
         bool wasProne = lay;
@@ -244,39 +274,40 @@ public sealed class Merc : MonoBehaviour
         if (control && prone && (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.C))) prone = false;
         if (ForceProne >= 0) prone = ForceProne == 1;
         // 머리 위가 막혀 있으면 일어나지 못한다.
-        if (wasProne && !prone && Physics.CheckCapsule(transform.position + Vector3.up * 0.3f, transform.position + Vector3.up * (CrouchHeight - 0.25f), 0.22f, World.SolidMask, QueryTriggerInteraction.Ignore)) prone = true;
+        if (wasProne && !prone && Physics.CheckCapsule(transform.position + Vector3.up * 0.3f, transform.position + Vector3.up * (Mathf.Max(squat, Mathf.Min(stand, CrouchHeight)) - 0.25f), 0.22f, World.SolidMask, QueryTriggerInteraction.Ignore)) prone = true;
         lay = prone;
         if (TestMove != Vector3.zero) { h = 0f; v = 0f; }
-        cc.height = Mathf.MoveTowards(cc.height, prone ? ProneHeight : crouch ? CrouchHeight : StandHeight, 5f * dt);
+        cc.height = Mathf.MoveTowards(cc.height, prone ? flat : crouch ? squat : stand, 5f * dt);
         cc.radius = Mathf.Min(0.35f, cc.height / 2f);
+        cc.stepOffset = Mathf.Min(0.35f, cc.height * 0.6f);
         cc.center = Vector3.up * cc.height / 2;
-        cam.transform.localPosition = Vector3.up * (cc.height - 0.18f);
+        cam.transform.localPosition = Vector3.up * (cc.height - 0.18f * Mathf.Min(1f, tall));
 
         var dir = TestMove != Vector3.zero ? TestMove.normalized : Vector3.ClampMagnitude(transform.right * h + transform.forward * v, 1f);
         bool moving = dir.sqrMagnitude > 0.01f;
         bool sprint = moving && v > 0.1f && !crouch && !prone && !exhausted && Input.GetKey(KeyCode.LeftShift);
         if (sprint)
         {
-            stamina -= dt / tier.sprintSeconds; sinceSprint = 0f;
+            stamina -= dt / Mathf.Max(0.5f, rank.sprintSeconds * body.stamina); sinceSprint = 0f;
             if (stamina <= 0f) { stamina = 0f; exhausted = true; }
         }
         else
         {
             sinceSprint += dt;
-            if (sinceSprint > 1f) stamina = Mathf.Min(1f, stamina + dt * 0.22f);
+            if (sinceSprint > StaminaDelay) stamina = Mathf.Min(1f, stamina + dt * StaminaRecover);
             if (stamina > 0.35f) exhausted = false;
         }
-        float speed = (prone ? ProneSpeed : crouch ? CrouchSpeed : sprint ? SprintSpeed : WalkSpeed) * tier.speed / (1f + CarriedWeight() / 35f);
+        float speed = (prone ? ProneSpeed : crouch ? CrouchSpeed : sprint ? SprintSpeed : WalkSpeed) * rank.speed * body.speed / (1f + CarriedWeight() / CarrySlow);
 
         if (airborne > 0f) airborne -= dt;
         bool grounded = cc.isGrounded && airborne <= 0f;   // 막 뛰어오른 직후에는 땅에 붙은 것으로 치지 않는다
         if (grounded)
         {
             fall = -2f;
-            if (!crouch && !prone && !wasProne && ((control && Input.GetKeyDown(KeyCode.Space)) || TestJump)) { fall = JumpSpeed; airborne = 0.12f; TestJump = false; }
+            if (!crouch && !prone && !wasProne && ((control && Input.GetKeyDown(KeyCode.Space)) || TestJump)) { fall = JumpSpeed * body.jump; airborne = 0.12f; TestJump = false; }
         }
         if (launch > 0f) { fall = launch; launch = 0f; airborne = 0.12f; }
-        fall -= 14f * dt;
+        fall -= Gravity * dt;
         cc.Move((dir * speed + knock + Vector3.up * fall) * dt);
         knock = Vector3.MoveTowards(knock, Vector3.zero, (grounded ? 16f : 3f) * dt);
 
@@ -405,7 +436,7 @@ public sealed class Merc : MonoBehaviour
         bool dark = dungeon && !torchLit;
         adapt = Mathf.MoveTowards(adapt, dark ? 1f : 0f, Time.deltaTime / (dark ? AdaptSeconds : 0.3f));
         nightEye.enabled = adapt > 0.01f;
-        nightEye.intensity = 0.32f * adapt;
+        nightEye.intensity = DarkPower * adapt;
     }
 
     public void WriteState(FastBufferWriter w)

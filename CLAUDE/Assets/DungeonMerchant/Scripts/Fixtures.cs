@@ -158,7 +158,7 @@ public sealed class Chest : MonoBehaviour
 /// 낙석: 천장에서 돌무더기가 쏟아진다. 통나무: 옆에서 통나무가 휘둘러져 멀리 날아간다. 종: 큰 종이 울려 굴 안의 적이 몰려온다.
 public sealed class Mine : MonoBehaviour
 {
-    public const float Trigger = 0.7f, Fuse = 0.6f, Radius = 3.0f;
+    public static readonly float Trigger = Data.F("trap.trigger_m"), Fuse = Data.F("trap.fuse_sec"), Radius = Data.F("trap.radius_m");
     public const int Rock = 0, Log = 1, Bell = 2;
     public int id, type; public byte state;   // 0 대기, 1 눌림, 2 작동함
     private float fuse, rearm, swing = -1f; private byte shown; private Transform plate, log; private Vector3 rest, dir;

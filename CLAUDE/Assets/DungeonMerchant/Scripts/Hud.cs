@@ -111,9 +111,29 @@ public sealed class Hud : MonoBehaviour
         string where = g.InDungeon ? "던전" : "마을";
         GUI.Label(new Rect(W - 190, 14, 180, 24), where + " · " + g.mercs.Count + "/" + Net.MaxPlayers + "명", label);
 
-        if (!g.InDungeon) return;
+        if (!g.InDungeon) { Roster(g, me); return; }
         Bar(new Rect(20, H - 54, 220, 14), me.hp / (float)Mathf.Max(1, me.maxHp), new Color(0.80f, 0.20f, 0.20f), "체력 " + me.hp + "/" + me.maxHp);
         Bar(new Rect(20, H - 32, 220, 14), me.stamina, new Color(0.85f, 0.75f, 0.25f), "기력");
+    }
+
+    /// 1P~4P가 고른 용병. 옷 색 네모가 그 사람의 색이다.
+    private void Roster(Game g, Merc me)
+    {
+        float y = 116f, rowH = 26f;
+        Fill(new Rect(12, y, 250, 34 + rowH * g.mercs.Count + 26), new Color(0, 0, 0, 0.5f));
+        GUI.Label(new Rect(22, y + 4, 240, 24), "<b>이번 원정의 용병</b>", small);
+        y += 28f;
+        foreach (var m in g.mercs.Values)
+        {
+            int seat = m.Seat;
+            Fill(new Rect(22, y + 3, 16, 16), Merc.SeatColors[seat]);
+            string pick = m.race < 0
+                ? "<color=#aaaaaa>미선택 → " + Ledger.Races[Ledger.DefaultRace].name + " " + Ledger.StarText(0) + "</color>"
+                : Ledger.Races[m.race].name + " <color=#ffd070>" + Ledger.StarText(m.star) + "</color> " + Ledger.Stars[m.star].cost + "G";
+            GUI.Label(new Rect(44, y, 214, 24), (seat + 1) + "P" + (m == me ? "(나)" : "") + "  " + pick, small);
+            y += rowH;
+        }
+        GUI.Label(new Rect(22, y + 2, 240, 24), "출발 비용 합계  <b>" + g.HireCost() + "G</b>", small);
     }
 
     private static string Wear(Loot.Def d, int durability, string lead)
@@ -142,13 +162,19 @@ public sealed class Hud : MonoBehaviour
             Fill(new Rect(r.x + 3, r.y + 3, size - 6, size - 6), new Color(0.12f, 0.12f, 0.12f, 0.9f));
             string text = i == 0 ? "횃불" : "";
             if (i > 0 && g.loot.TryGetValue(me.slots[i], out var item))
-                text = item.Info.name + Wear(item.Info, item.durability, "\n");
+                text = item.Info.name + Wear(item.Info, item.durability, "\n") + PriceTag(me, item, "\n");
             GUI.Label(new Rect(r.x + 6, r.y + 4, 20, 20), (i + 1).ToString(), small);
             var c = new GUIStyle(small) { alignment = TextAnchor.MiddleCenter };
             GUI.Label(new Rect(r.x + 4, r.y + 14, size - 8, size - 18), text, c);
         }
         if (both && g.loot.TryGetValue(me.twoHanded, out var big))
-            Shadowed(new Rect(0, y - 34, W, 28), "두 손으로 운반 중: " + big.Info.name + "  (Q 내려놓기 · 횃불을 들 수 없다)", center);
+            Shadowed(new Rect(0, y - 34, W, 28), "두 손으로 운반 중: " + big.Info.name + PriceTag(me, big, "  ") + "  (Q 내려놓기 · 횃불을 들 수 없다)", center);
+    }
+
+    private static string PriceTag(Merc me, Loot item, string lead)
+    {
+        if (!me.Body.priceSight) return "";
+        return lead + "<color=#ffd070>" + Ledger.GradeNames[Mathf.Clamp(item.grade, 0, Ledger.GradeNames.Length - 1)] + " " + Ledger.BasePrice(item.kind, item.grade, item.swing, item.durability) + "G</color>";
     }
 
     private void Crosshair(Merc me)
@@ -182,7 +208,7 @@ public sealed class Hud : MonoBehaviour
     {
         var cam = me.cam;
         if (!g.InDungeon)
-            foreach (var s in World.Stations) WorldText(cam, s.transform.position + Vector3.up * 2.4f, s.label, 30f, scale);
+            foreach (var s in World.Stations) WorldText(cam, new Vector3(s.transform.position.x, 3.0f, s.transform.position.z), s.label, 30f, scale);
         else
         {
             int cargo = 0;
@@ -235,25 +261,40 @@ public sealed class Hud : MonoBehaviour
     private void Facility(Game g)
     {
         var l = g.ledger;
-        var box = new Rect(W / 2 - 280, 90, 560, 520);
+        float wide = Panel == Interactable.Shop ? 760f : 600f;
+        var box = new Rect(W / 2 - wide / 2, 90, wide, 540);
         Fill(box, new Color(0.05f, 0.05f, 0.06f, 0.92f));
         GUILayout.BeginArea(new Rect(box.x + 24, box.y + 18, box.width - 48, box.height - 36));
         switch (Panel)
         {
             case Interactable.Tavern:
-                GUILayout.Label("용병 주점", title);
-                GUILayout.Label("던전에는 고용한 용병이 들어간다. 계약은 원정 한 번이고, 고용비는 출발할 때 낸다.", small);
-                GUILayout.Space(10);
-                for (int i = 0; i < Ledger.Tiers.Length; i++)
+            {
+                GUILayout.Label("용병 모집소", title);
+                GUILayout.Label("각자 자기가 조종할 용병을 고른다. 종족마다 몸이 다르고, 별이 많을수록 튼튼하고 빠르다. 값은 출발할 때 금고에서 한 사람씩 따로 나간다.", small);
+                GUILayout.Space(8);
+                var mine = g.local;
+                for (int i = 0; i < Ledger.Races.Length; i++)
                 {
-                    var t = Ledger.Tiers[i];
-                    string mark = l.tier == i ? "<color=#ffd070>● 계약 중</color>  " : "";
-                    if (GUILayout.Button(mark + t.name + "  —  " + t.cost + "G\n<size=13>" + t.note + "</size>", button, GUILayout.Height(58)))
-                        g.Request(new Req(Req.Hire, i));
+                    var race = Ledger.Races[i];
+                    if (!race.selectable) continue;
+                    GUILayout.Label("<b>" + race.name + "</b>  <size=13>" + race.note + "</size>", label);
+                    GUILayout.BeginHorizontal();
+                    for (int k = 0; k < Ledger.Stars.Length; k++)
+                    {
+                        var st = Ledger.Stars[k];
+                        bool on = mine && mine.race == i && mine.star == k;
+                        string text = (on ? "<color=#ffd070>● " : "<color=#ffffff>") + Ledger.StarText(k) + "</color>  " + (st.cost == 0 ? "무료" : st.cost + "G") + "\n<size=13>체력 " + Ledger.MercHp(i, k) + "</size>";
+                        if (GUILayout.Button(text, button, GUILayout.Height(50))) g.Request(new Req(Req.Hire, i * 10 + k));
+                    }
+                    GUILayout.EndHorizontal();
+                    GUILayout.Space(6);
                 }
+                GUILayout.Label("지금 고른 용병들의 출발 비용 합계 " + g.HireCost() + "G  ·  금고 " + l.gold + "G", small);
                 break;
+            }
 
             case Interactable.Board:
+            {
                 GUILayout.Label("의뢰서 벽", title);
                 GUILayout.Label(l.Overdue ? "상납 기한이다. 길드 창구에서 상납해야 다음 의뢰를 받을 수 있다." : "의뢰를 고르고 출발한다. 상납까지 남은 원정 " + l.expeditionsLeft + "회.", small);
                 GUILayout.Space(10);
@@ -265,40 +306,56 @@ public sealed class Hud : MonoBehaviour
                         g.Request(new Req(Req.Quest, i));
                 }
                 GUILayout.Space(14);
-                bool ready = l.CanDepart(out var why);
+                int cost = g.HireCost();
+                bool ready = l.CanDepart(cost, out var why);
                 GUI.enabled = ready;
-                if (GUILayout.Button(ready ? "마차를 타고 출발  (고용비 " + Ledger.Tiers[l.tier].cost + "G)" : "출발", button, GUILayout.Height(46)))
+                if (GUILayout.Button(ready ? "마차를 타고 출발  (고용비 " + cost + "G)" : "출발", button, GUILayout.Height(46)))
                     g.Request(new Req(Req.Depart));
                 GUI.enabled = true;
                 if (!ready) GUILayout.Label("<color=#ffb070>" + why + "</color>", label);
+                int waiting = 0; foreach (var s in l.stock) if (s.listed) waiting++;
+                if (waiting > 0) GUILayout.Label("진열해 둔 " + waiting + "점은 이번 원정에서 돌아올 때 팔렸는지 정해진다.", small);
                 break;
+            }
 
             case Interactable.Shop:
+            {
                 GUILayout.Label("나의 상점", title);
-                GUILayout.Label("감정하면 등급과 값이 정해지고 되돌릴 수 없다. 진열하면 " + Ledger.SaleSeconds + "초 뒤 금고에 돈이 들어온다.", small);
+                GUILayout.Label("감정하면 기준가가 드러난다. 값을 정해 진열해 두면 다음 원정에서 돌아왔을 때 팔렸는지 정해진다. 기준가보다 싸게 부를수록 잘 팔리고, 비싸게 부를수록 안 팔린다. 급매는 기준가의 " + Ledger.QuickSellPct + "%를 바로 받는다.", small);
                 GUILayout.Space(8);
                 if (l.stock.Count == 0) GUILayout.Label("재고가 없다.", label);
-                scroll = GUILayout.BeginScrollView(scroll, GUILayout.Height(330));
+                scroll = GUILayout.BeginScrollView(scroll, GUILayout.Height(350));
                 for (int i = 0; i < l.stock.Count; i++)
                 {
                     var s = l.stock[i]; var d = Loot.Defs[s.kind];
                     GUILayout.BeginHorizontal();
                     string wear = Wear(d, s.durability, " ");
-                    if (s.grade == Ledger.Unappraised)
+                    if (!s.appraised)
                     {
-                        GUILayout.Label(d.name + wear + "  <color=#aaaaaa>미감정 · 기준가 " + d.price[0] + "~" + d.price[2] + "G</color>", label, GUILayout.Width(360));
-                        if (GUILayout.Button("감정", button, GUILayout.Width(120), GUILayout.Height(30))) g.Request(new Req(Req.Appraise, i));
+                        GUILayout.Label(d.name + wear + "  <color=#aaaaaa>미감정 · " + d.price[0] + "~" + d.price[2] + "G</color>", label, GUILayout.Width(470));
+                        if (GUILayout.Button("감정", button, GUILayout.Width(110), GUILayout.Height(30))) g.Request(new Req(Req.Appraise, i));
                     }
-                    else if (s.saleTimer < 0f)
+                    else
                     {
-                        GUILayout.Label(d.name + wear + "  <b>" + Ledger.GradeNames[s.grade] + " " + s.price + "G</b>", label, GUILayout.Width(360));
-                        if (GUILayout.Button("진열", button, GUILayout.Width(120), GUILayout.Height(30))) g.Request(new Req(Req.List, i));
+                        int chance = Ledger.SaleChance(s.askPct);
+                        string odds = "<color=" + (chance >= 70 ? "#90e090" : chance >= 35 ? "#ffd070" : "#ff8060") + ">" + chance + "%</color>";
+                        GUILayout.Label((s.listed ? "<color=#ffd070>●</color> " : "") + d.name + wear + "  <size=13>" + Ledger.GradeNames[s.grade] + " · 기준 " + Ledger.BasePrice(s) + "G</size>", label, GUILayout.Width(250));
+                        GUI.enabled = !s.listed;
+                        if (GUILayout.Button("−", button, GUILayout.Width(30), GUILayout.Height(30))) g.Request(new Req(Req.Ask, i, new Vector3(-1, 0, 0)));
+                        GUI.enabled = true;
+                        GUILayout.Label("<b>" + Ledger.AskPrice(s) + "G</b> <size=13>(" + s.askPct + "%)</size>", center, GUILayout.Width(110), GUILayout.Height(30));
+                        GUI.enabled = !s.listed;
+                        if (GUILayout.Button("+", button, GUILayout.Width(30), GUILayout.Height(30))) g.Request(new Req(Req.Ask, i, new Vector3(1, 0, 0)));
+                        GUI.enabled = true;
+                        GUILayout.Label("팔릴 확률 " + odds, small, GUILayout.Width(96), GUILayout.Height(30));
+                        if (GUILayout.Button(s.listed ? "내리기" : "진열", button, GUILayout.Width(74), GUILayout.Height(30))) g.Request(new Req(Req.List, i));
+                        if (GUILayout.Button("급매 " + Ledger.QuickPrice(s) + "G", button, GUILayout.Width(100), GUILayout.Height(30))) g.Request(new Req(Req.QuickSell, i));
                     }
-                    else GUILayout.Label(d.name + wear + "  " + s.price + "G  <color=#aaaaaa>손님 기다리는 중 " + Mathf.CeilToInt(s.saleTimer) + "초</color>", label);
                     GUILayout.EndHorizontal();
                 }
                 GUILayout.EndScrollView();
                 break;
+            }
 
             case Interactable.Guild:
                 GUILayout.Label("길드 창구", title);

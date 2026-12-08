@@ -7,7 +7,7 @@ using UnityEngine.AI;
 public static class World
 {
     public const float Cell = 2.8f, RoomHeight = 4.2f, HallHeight = 2.5f, Wall = 0.3f;
-    public const int GW = 17, GD = 13;
+    public const int GW = 21, GD = 15;
     public const int SolidMask = (1 << 0) | (1 << Door.Layer);   // 몸과 시야를 막는 것
     public static readonly Vector3 TownSpawn = new Vector3(0, 0.1f, -5f);
     public static readonly Vector3 Entrance = new Vector3(300, 0, 0);
@@ -73,27 +73,201 @@ public static class World
         BuildYard(new GameObject("앞마당").transform);
     }
 
+    private static GameObject Tilt(GameObject go, float x, float y, float z) { go.transform.rotation = Quaternion.Euler(x, y, z); return go; }
+
+    /// 맞배지붕. 용마루가 앞뒤(z)로 뻗고 좌우로 흘러내린다. 박공은 계단처럼 쌓아 막는다.
+    private static void Roof(Transform root, Vector3 eave, float width, float depth, float rise, Color tile, Color gable)
+    {
+        float half = width / 2 + 0.35f, len = Mathf.Sqrt(half * half + rise * rise), angle = Mathf.Atan2(rise, half) * Mathf.Rad2Deg;
+        Tilt(Box(root, "지붕", eave + new Vector3(-half / 2, rise / 2, 0), new Vector3(len, 0.16f, depth + 0.7f), tile, false), 0, 0, angle);
+        Tilt(Box(root, "지붕", eave + new Vector3(half / 2, rise / 2, 0), new Vector3(len, 0.16f, depth + 0.7f), tile, false), 0, 0, -angle);
+        Box(root, "용마루", eave + new Vector3(0, rise + 0.02f, 0), new Vector3(0.3f, 0.2f, depth + 0.8f), tile * 0.75f, false);
+        for (int k = 0; k < 4; k++)
+            foreach (float side in new[] { -1f, 1f })
+                Box(root, "박공", eave + new Vector3(0, rise * (k + 0.5f) / 4.6f, side * (depth / 2 - 0.1f)), new Vector3(width * (1f - (k + 0.5f) / 4.4f), rise / 4.4f, 0.2f), gable, false);
+    }
+
+    private static void Barrel(Transform root, Vector3 at, float size = 1f)
+    {
+        var wood = new Color(0.45f, 0.30f, 0.16f);
+        Shape(PrimitiveType.Cylinder, root, "통", at + Vector3.up * 0.45f * size, new Vector3(0.7f, 0.45f, 0.7f) * size, wood);
+        Shape(PrimitiveType.Cylinder, root, "테", at + Vector3.up * 0.62f * size, new Vector3(0.73f, 0.03f, 0.73f) * size, new Color(0.25f, 0.25f, 0.27f), false);
+        Shape(PrimitiveType.Cylinder, root, "테", at + Vector3.up * 0.28f * size, new Vector3(0.73f, 0.03f, 0.73f) * size, new Color(0.25f, 0.25f, 0.27f), false);
+    }
+
+    private static void Tree(Transform root, Vector3 at, float size)
+    {
+        Shape(PrimitiveType.Cylinder, root, "나무 줄기", at + Vector3.up * 1.1f * size, new Vector3(0.35f, 1.1f, 0.35f) * size, new Color(0.33f, 0.24f, 0.15f));
+        Tilt(Box(root, "나뭇잎", at + Vector3.up * 2.8f * size, Vector3.one * 2.0f * size, new Color(0.22f, 0.42f, 0.20f), false), 0, 25, 0);
+        Tilt(Box(root, "나뭇잎", at + Vector3.up * 3.9f * size, Vector3.one * 1.3f * size, new Color(0.27f, 0.50f, 0.24f), false), 0, 50, 0);
+    }
+
+    private static void Lamp(Transform root, Vector3 at)
+    {
+        Box(root, "등불 기둥", at + Vector3.up * 1.3f, new Vector3(0.14f, 2.6f, 0.14f), new Color(0.22f, 0.18f, 0.14f));
+        Box(root, "등불 팔", at + new Vector3(0.25f, 2.5f, 0), new Vector3(0.6f, 0.08f, 0.08f), new Color(0.22f, 0.18f, 0.14f), false);
+        Box(root, "등불", at + new Vector3(0.5f, 2.25f, 0), new Vector3(0.22f, 0.3f, 0.22f), new Color(1f, 0.82f, 0.4f), false);
+    }
+
     private static void BuildTown(Transform root)
     {
+        var dirt = new Color(0.47f, 0.40f, 0.28f); var timber = new Color(0.30f, 0.21f, 0.13f);
         Box(root, "땅", new Vector3(0, -0.25f, 0), new Vector3(44, 0.5f, 44), new Color(0.36f, 0.42f, 0.28f));
+        Box(root, "길", new Vector3(0, 0.01f, -4), new Vector3(3.2f, 0.02f, 20), dirt, false);
+        Box(root, "길", new Vector3(0, 0.012f, 4.2f), new Vector3(24, 0.02f, 3.0f), dirt, false);
         for (int i = 0; i < 4; i++)
         {
             bool side = i < 2; float s = i % 2 == 0 ? -1 : 1;
-            Box(root, "울타리", side ? new Vector3(s * 22, 1, 0) : new Vector3(0, 1, s * 22), side ? new Vector3(0.5f, 2, 44) : new Vector3(44, 2, 0.5f), new Color(0.30f, 0.22f, 0.15f));
+            Box(root, "울타리", side ? new Vector3(s * 22, 1, 0) : new Vector3(0, 1, s * 22), side ? new Vector3(0.5f, 2, 44) : new Vector3(44, 2, 0.5f), timber);
         }
-        Station(root, Interactable.Tavern, "용병 주점", "E  용병단 고용", new Vector3(-9, 0, 6), new Color(0.55f, 0.32f, 0.18f));
-        Station(root, Interactable.Board, "의뢰서 벽", "E  의뢰 수주와 출발", new Vector3(-3, 0, 9), new Color(0.50f, 0.45f, 0.30f));
-        Station(root, Interactable.Shop, "나의 상점", "E  감정과 판매", new Vector3(3, 0, 9), new Color(0.25f, 0.40f, 0.55f));
-        Station(root, Interactable.Guild, "길드 창구", "E  상납", new Vector3(9, 0, 6), new Color(0.50f, 0.20f, 0.20f));
+        Tavern(root, new Vector3(-9, 0, 6));
+        Board(root, new Vector3(-3, 0, 9));
+        Shop(root, new Vector3(3, 0, 9));
+        Guild(root, new Vector3(9, 0, 6));
+
+        // 광장 한가운데 우물
+        var well = new Vector3(0, 0, 0.5f); var stone = new Color(0.55f, 0.55f, 0.52f);
+        Shape(PrimitiveType.Cylinder, root, "우물", well + Vector3.up * 0.4f, new Vector3(1.8f, 0.4f, 1.8f), stone);
+        Shape(PrimitiveType.Cylinder, root, "우물 물", well + Vector3.up * 0.79f, new Vector3(1.4f, 0.02f, 1.4f), new Color(0.15f, 0.28f, 0.40f), false);
+        foreach (float x in new[] { -0.85f, 0.85f }) Box(root, "우물 기둥", well + new Vector3(x, 1.3f, 0), new Vector3(0.14f, 2.0f, 0.14f), timber);
+        Box(root, "우물 들보", well + Vector3.up * 2.2f, new Vector3(1.9f, 0.12f, 0.12f), timber, false);
+        Tilt(Box(root, "우물 지붕", well + new Vector3(0, 2.55f, 0.32f), new Vector3(2.2f, 0.08f, 0.9f), new Color(0.50f, 0.25f, 0.18f), false), -28, 0, 0);
+        Tilt(Box(root, "우물 지붕", well + new Vector3(0, 2.55f, -0.32f), new Vector3(2.2f, 0.08f, 0.9f), new Color(0.50f, 0.25f, 0.18f), false), 28, 0, 0);
+        Box(root, "두레박", well + new Vector3(0.2f, 1.25f, 0), new Vector3(0.28f, 0.3f, 0.28f), new Color(0.42f, 0.30f, 0.18f), false);
+        Box(root, "두레박 줄", well + new Vector3(0.2f, 1.8f, 0), new Vector3(0.03f, 0.8f, 0.03f), new Color(0.75f, 0.68f, 0.5f), false);
+
+        Tree(root, new Vector3(-17, 0, 15), 1.3f); Tree(root, new Vector3(17, 0, 16), 1.1f); Tree(root, new Vector3(-16, 0, -12), 1.0f);
+        Tree(root, new Vector3(15, 0, -14), 1.4f); Tree(root, new Vector3(-6, 0, 17), 0.9f); Tree(root, new Vector3(6.5f, 0, 18), 1.0f);
+        Lamp(root, new Vector3(-2.4f, 0, -2)); Lamp(root, new Vector3(2.4f, 0, -8)); Lamp(root, new Vector3(-6, 0, 2.2f)); Lamp(root, new Vector3(6, 0, 2.2f));
     }
 
-    private static void Station(Transform root, int kind, string label, string prompt, Vector3 pos, Color color)
+    private static Interactable Counter(Transform root, int kind, string label, string prompt, Vector3 center, Vector3 size, Color color)
     {
-        Box(root, label + " 뒷벽", pos + new Vector3(0, 1.6f, 1.2f), new Vector3(4, 3.2f, 0.3f), color * 0.7f);
-        var counter = Box(root, label, pos + new Vector3(0, 0.55f, 0), new Vector3(3.2f, 1.1f, 0.9f), color);
-        var use = counter.AddComponent<Interactable>();
+        var use = Box(root, label, center, size, color).AddComponent<Interactable>();
         use.kind = kind; use.label = label; use.prompt = prompt;
         Stations.Add(use);
+        return use;
+    }
+
+    /// 용병 모집소: 나무 뼈대가 드러난 주점. 맥주잔 간판과 술통이 있다.
+    private static void Tavern(Transform root, Vector3 p)
+    {
+        var plaster = new Color(0.80f, 0.72f, 0.56f); var timber = new Color(0.30f, 0.20f, 0.12f); var wood = new Color(0.55f, 0.36f, 0.20f);
+        var mid = p + new Vector3(0, 0, 3.4f);
+        Box(root, "주점", mid + Vector3.up * 1.6f, new Vector3(5.0f, 3.2f, 3.6f), plaster);
+        foreach (float x in new[] { -2.5f, -0.85f, 0.85f, 2.5f }) Box(root, "기둥", mid + new Vector3(x, 1.6f, -1.82f), new Vector3(0.2f, 3.2f, 0.12f), timber, false);
+        foreach (float y in new[] { 0.1f, 1.9f, 3.15f }) Box(root, "가로대", mid + new Vector3(0, y, -1.82f), new Vector3(5.1f, 0.18f, 0.12f), timber, false);
+        Tilt(Box(root, "가새", mid + new Vector3(-1.68f, 1.0f, -1.83f), new Vector3(0.14f, 2.3f, 0.1f), timber, false), 0, 0, 40);
+        Tilt(Box(root, "가새", mid + new Vector3(1.68f, 1.0f, -1.83f), new Vector3(0.14f, 2.3f, 0.1f), timber, false), 0, 0, -40);
+        Box(root, "문", mid + new Vector3(0, 0.95f, -1.83f), new Vector3(1.1f, 1.7f, 0.1f), new Color(0.22f, 0.14f, 0.08f), false);
+        foreach (float x in new[] { -1.68f, 1.68f }) Box(root, "창", mid + new Vector3(x, 2.5f, -1.83f), new Vector3(0.8f, 0.7f, 0.1f), new Color(1f, 0.80f, 0.35f), false);
+        Roof(root, mid + Vector3.up * 3.2f, 5.0f, 3.6f, 1.9f, new Color(0.52f, 0.22f, 0.16f), plaster);
+        Box(root, "굴뚝", mid + new Vector3(1.5f, 4.6f, 0.8f), new Vector3(0.6f, 1.8f, 0.6f), new Color(0.45f, 0.42f, 0.40f), false);
+
+        Counter(root, Interactable.Tavern, "용병 모집소", "E  용병 고르기", p + Vector3.up * 0.55f, new Vector3(3.2f, 1.1f, 0.8f), wood);
+        Box(root, "판매대 상판", p + Vector3.up * 1.13f, new Vector3(3.5f, 0.08f, 1.0f), wood * 0.75f, false);
+        foreach (float x in new[] { -0.9f, 0.2f, 1.0f })
+        {
+            Box(root, "맥주잔", p + new Vector3(x, 1.29f, 0.05f), new Vector3(0.16f, 0.24f, 0.16f), new Color(0.90f, 0.70f, 0.25f), false);
+            Box(root, "거품", p + new Vector3(x, 1.43f, 0.05f), new Vector3(0.18f, 0.06f, 0.18f), Color.white, false);
+        }
+        // 맥주잔 간판
+        var sign = p + new Vector3(-2.6f, 0, -0.3f);
+        Box(root, "간판 기둥", sign + Vector3.up * 1.6f, new Vector3(0.16f, 3.2f, 0.16f), timber);
+        Box(root, "간판 팔", sign + new Vector3(0.55f, 3.0f, 0), new Vector3(1.2f, 0.1f, 0.1f), timber, false);
+        Box(root, "간판", sign + new Vector3(0.65f, 2.4f, 0), new Vector3(0.9f, 0.9f, 0.08f), wood, false);
+        foreach (float z in new[] { -0.06f, 0.06f })
+        {
+            Box(root, "간판 잔", sign + new Vector3(0.6f, 2.36f, z), new Vector3(0.36f, 0.46f, 0.04f), new Color(0.95f, 0.75f, 0.25f), false);
+            Box(root, "간판 거품", sign + new Vector3(0.6f, 2.65f, z), new Vector3(0.42f, 0.14f, 0.04f), Color.white, false);
+            Box(root, "간판 손잡이", sign + new Vector3(0.86f, 2.36f, z), new Vector3(0.1f, 0.3f, 0.04f), new Color(0.95f, 0.75f, 0.25f), false);
+        }
+        Barrel(root, p + new Vector3(2.3f, 0, 0.2f)); Barrel(root, p + new Vector3(2.9f, 0, 0.9f)); Barrel(root, p + new Vector3(2.5f, 0.9f, 0.55f), 0.8f);
+        // 바깥 자리
+        Box(root, "탁자", p + new Vector3(-1.2f, 0.7f, -2.4f), new Vector3(1.4f, 0.08f, 0.8f), wood);
+        Box(root, "탁자 다리", p + new Vector3(-1.2f, 0.35f, -2.4f), new Vector3(0.14f, 0.7f, 0.14f), timber, false);
+        foreach (float z in new[] { -3.1f, -1.7f }) Box(root, "걸상", p + new Vector3(-1.2f, 0.25f, z), new Vector3(1.3f, 0.5f, 0.3f), wood * 0.8f);
+    }
+
+    /// 의뢰서 벽: 지붕 달린 게시판에 의뢰서가 덕지덕지 붙어 있다.
+    private static void Board(Transform root, Vector3 p)
+    {
+        var timber = new Color(0.32f, 0.22f, 0.13f); var plank = new Color(0.58f, 0.46f, 0.28f);
+        foreach (float x in new[] { -1.75f, 1.75f }) Box(root, "게시판 기둥", p + new Vector3(x, 1.6f, 0), new Vector3(0.24f, 3.2f, 0.24f), timber);
+        Counter(root, Interactable.Board, "의뢰서 벽", "E  의뢰 수주와 출발", p + Vector3.up * 1.55f, new Vector3(3.3f, 1.9f, 0.16f), plank);
+        Tilt(Box(root, "게시판 지붕", p + new Vector3(0, 3.1f, -0.25f), new Vector3(4.2f, 0.1f, 1.3f), new Color(0.45f, 0.24f, 0.16f), false), 22, 0, 0);
+        var paper = new Color(0.92f, 0.88f, 0.74f);
+        float[] px = { -1.2f, -0.5f, 0.3f, 1.1f, -0.9f, 0.0f, 0.8f, -0.2f }, py = { 2.1f, 2.0f, 2.15f, 1.95f, 1.25f, 1.3f, 1.2f, 1.7f }, tilt = { 4, -6, 3, -3, -5, 6, 2, -8 };
+        for (int i = 0; i < px.Length; i++)
+        {
+            Tilt(Box(root, "의뢰서", p + new Vector3(px[i], py[i], -0.1f), new Vector3(0.46f, 0.58f, 0.02f), i == 5 ? new Color(0.95f, 0.80f, 0.45f) : paper, false), 0, 0, tilt[i]);
+            Box(root, "압정", p + new Vector3(px[i], py[i] + 0.24f, -0.12f), Vector3.one * 0.05f, new Color(0.75f, 0.15f, 0.12f), false);
+        }
+        Box(root, "칼 꽂힌 의뢰서", p + new Vector3(1.35f, 1.5f, -0.2f), new Vector3(0.04f, 0.04f, 0.3f), new Color(0.75f, 0.75f, 0.8f), false);
+        Box(root, "나무 상자", p + new Vector3(-2.5f, 0.3f, 0.1f), new Vector3(0.7f, 0.6f, 0.7f), plank * 0.8f);
+    }
+
+    /// 나의 상점: 줄무늬 차양을 친 좌판. 뒤 선반에 물건이 놓여 있다.
+    private static void Shop(Transform root, Vector3 p)
+    {
+        var wood = new Color(0.50f, 0.36f, 0.22f); var blue = new Color(0.22f, 0.40f, 0.62f); var cream = new Color(0.92f, 0.88f, 0.78f);
+        Counter(root, Interactable.Shop, "나의 상점", "E  감정과 판매", p + Vector3.up * 0.55f, new Vector3(3.4f, 1.1f, 0.9f), blue);
+        Box(root, "좌판 상판", p + Vector3.up * 1.13f, new Vector3(3.7f, 0.08f, 1.1f), wood, false);
+        foreach (float x in new[] { -1.8f, 1.8f })
+        {
+            Box(root, "차양 기둥", p + new Vector3(x, 1.5f, -0.6f), new Vector3(0.12f, 3.0f, 0.12f), wood);
+            Box(root, "차양 기둥", p + new Vector3(x, 1.8f, 1.5f), new Vector3(0.12f, 3.6f, 0.12f), wood);
+        }
+        for (int i = 0; i < 8; i++)
+            Tilt(Box(root, "차양", p + new Vector3(-1.75f + i * 0.5f, 3.25f, 0.45f), new Vector3(0.5f, 0.06f, 2.6f), i % 2 == 0 ? blue : cream, false), -14, 0, 0);
+        for (int i = 0; i < 8; i++)
+            Box(root, "차양 술", p + new Vector3(-1.75f + i * 0.5f, 2.78f, -0.82f), new Vector3(0.5f, 0.22f, 0.04f), i % 2 == 0 ? cream : blue, false);
+        // 뒤 선반과 진열품
+        Box(root, "선반 뒷판", p + new Vector3(0, 1.5f, 1.6f), new Vector3(3.6f, 3.0f, 0.12f), wood * 0.8f);
+        foreach (float y in new[] { 1.0f, 1.8f, 2.6f }) Box(root, "선반", p + new Vector3(0, y, 1.4f), new Vector3(3.4f, 0.07f, 0.4f), wood, false);
+        Color[] goods = { new Color(0.90f, 0.72f, 0.20f), new Color(0.55f, 0.85f, 0.90f), new Color(0.75f, 0.30f, 0.25f), new Color(0.85f, 0.85f, 0.90f), new Color(0.50f, 0.30f, 0.60f), new Color(0.80f, 0.50f, 0.35f) };
+        for (int i = 0; i < 12; i++)
+        {
+            float h = 0.18f + (i * 7 % 5) * 0.06f;
+            Box(root, "진열품", p + new Vector3(-1.4f + (i % 4) * 0.93f, 1.04f + (i / 4) * 0.8f + h / 2, 1.38f), new Vector3(0.22f + (i % 3) * 0.06f, h, 0.22f), goods[i % goods.Length], false);
+        }
+        Box(root, "저울 받침", p + new Vector3(-1.1f, 1.3f, 0), new Vector3(0.06f, 0.3f, 0.06f), new Color(0.75f, 0.62f, 0.25f), false);
+        Box(root, "저울 대", p + new Vector3(-1.1f, 1.46f, 0), new Vector3(0.6f, 0.04f, 0.04f), new Color(0.75f, 0.62f, 0.25f), false);
+        foreach (float x in new[] { -1.38f, -0.82f }) Box(root, "저울 접시", p + new Vector3(x, 1.36f, 0), new Vector3(0.2f, 0.03f, 0.2f), new Color(0.75f, 0.62f, 0.25f), false);
+        Box(root, "금고", p + new Vector3(1.1f, 1.32f, 0.05f), new Vector3(0.5f, 0.3f, 0.36f), new Color(0.25f, 0.25f, 0.28f), false);
+        Box(root, "궤짝", p + new Vector3(2.6f, 0.35f, 0.3f), new Vector3(0.8f, 0.7f, 0.8f), wood);
+        Tilt(Box(root, "궤짝", p + new Vector3(2.7f, 0.95f, 0.35f), new Vector3(0.6f, 0.5f, 0.6f), wood * 0.85f), 0, 20, 0);
+        Box(root, "동전 간판", p + new Vector3(-2.15f, 2.3f, -0.6f), new Vector3(0.6f, 0.6f, 0.06f), new Color(0.95f, 0.78f, 0.25f), false);
+    }
+
+    /// 길드 창구: 돌기둥이 늘어선 관청. 붉은 깃발이 걸려 있다.
+    private static void Guild(Transform root, Vector3 p)
+    {
+        var stone = new Color(0.62f, 0.60f, 0.56f); var dark = new Color(0.42f, 0.41f, 0.40f); var red = new Color(0.60f, 0.14f, 0.14f); var gold = new Color(0.90f, 0.72f, 0.25f);
+        var mid = p + new Vector3(0, 0, 3.4f);
+        Box(root, "단", p + new Vector3(0, 0.1f, 2.6f), new Vector3(6.0f, 0.2f, 5.6f), dark);
+        Box(root, "길드 건물", mid + Vector3.up * 2.0f, new Vector3(5.2f, 3.6f, 3.2f), stone);
+        foreach (float x in new[] { -2.3f, -0.9f, 0.9f, 2.3f })
+        {
+            Shape(PrimitiveType.Cylinder, root, "돌기둥", p + new Vector3(x, 1.95f, 1.2f), new Vector3(0.45f, 1.75f, 0.45f), stone);
+            Box(root, "기둥 받침", p + new Vector3(x, 0.3f, 1.2f), new Vector3(0.65f, 0.2f, 0.65f), dark, false);
+            Box(root, "기둥 머리", p + new Vector3(x, 3.75f, 1.2f), new Vector3(0.65f, 0.14f, 0.65f), dark, false);
+        }
+        Box(root, "처마 돌", p + new Vector3(0, 4.0f, 2.3f), new Vector3(5.8f, 0.4f, 3.0f), dark, false);
+        for (int k = 0; k < 4; k++) Box(root, "박공", p + new Vector3(0, 4.38f + k * 0.34f, 1.0f), new Vector3(5.6f * (1f - k / 4.2f), 0.34f, 0.4f), stone, false);
+        Tilt(Box(root, "길드 문장", p + new Vector3(0, 4.9f, 0.76f), new Vector3(0.5f, 0.5f, 0.08f), gold, false), 0, 0, 45);
+        foreach (float x in new[] { -1.6f, 1.6f })
+        {
+            Box(root, "깃발", p + new Vector3(x, 2.55f, 1.05f), new Vector3(0.8f, 2.0f, 0.04f), red, false);
+            Box(root, "깃발 금줄", p + new Vector3(x, 1.7f, 1.03f), new Vector3(0.8f, 0.12f, 0.04f), gold, false);
+            Tilt(Box(root, "깃발 문장", p + new Vector3(x, 2.8f, 1.02f), new Vector3(0.3f, 0.3f, 0.04f), gold, false), 0, 0, 45);
+        }
+        Box(root, "길드 문", mid + new Vector3(0, 1.4f, -1.62f), new Vector3(1.5f, 2.4f, 0.1f), new Color(0.25f, 0.16f, 0.10f), false);
+        Counter(root, Interactable.Guild, "길드 창구", "E  상납", p + Vector3.up * 0.55f, new Vector3(3.0f, 1.1f, 0.8f), red);
+        Box(root, "창구 상판", p + Vector3.up * 1.13f, new Vector3(3.3f, 0.08f, 1.0f), new Color(0.30f, 0.20f, 0.14f), false);
+        Box(root, "장부", p + new Vector3(-0.6f, 1.21f, 0), new Vector3(0.5f, 0.08f, 0.36f), new Color(0.35f, 0.22f, 0.12f), false);
+        Box(root, "돈자루", p + new Vector3(0.7f, 1.3f, 0), new Vector3(0.3f, 0.3f, 0.3f), gold * 0.85f, false);
+        foreach (float x in new[] { -2.6f, 2.6f }) Box(root, "화분", p + new Vector3(x, 0.4f, -0.3f), new Vector3(0.6f, 0.8f, 0.6f), dark);
     }
 
     private static void BuildYard(Transform root)
@@ -363,7 +537,7 @@ public static class World
         var pairs = new List<int>(touching.Keys); pairs.Sort();
         foreach (int pair in pairs)
         {
-            bool roll = r.Next(100) < 35; int pick = r.Next(touching[pair].Count);
+            bool roll = r.Next(100) < Data.I("dungeon.extra_door_pct"); int pick = r.Next(touching[pair].Count);
             if (roll && !joined.Contains(pair)) portals.Add(touching[pair][pick]);
         }
 
@@ -452,7 +626,7 @@ public static class World
                 WallSeg(edge - axis * (Door.Width + jamb) / 2, alongX, jamb, wallTile, wallTint);
                 WallSeg(edge + axis * (Door.Width + jamb) / 2, alongX, jamb, wallTile, wallTint);
                 Skin(Box(dungeon, "문틀 위", edge + Vector3.up * (Door.Height + RoomHeight) / 2, alongX ? new Vector3(Door.Width, RoomHeight - Door.Height, Wall) : new Vector3(Wall, RoomHeight - Door.Height, Door.Width), Color.gray), wallTile, wallTint);
-                bool hasDoor = r.NextDouble() < 0.7, startOpen = r.NextDouble() < 0.3;
+                bool hasDoor = r.Next(100) < Data.I("dungeon.door_pct"), startOpen = r.Next(100) < Data.I("dungeon.door_open_pct");
                 if (hasDoor && Doors.Count < 32) Doors.Add(Door.Create(dungeon, Doors.Count, edge, alongX ? 0 : 90, startOpen));
             }
             if (!hole[x, z] && z >= 2 && !HasPortal(cell)) plain.Add(cell);
@@ -510,6 +684,12 @@ public static class World
             }
             PatrolPoints.Add(center);
             LootSpots.Add(center + new Vector3(-0.7f, 0.3f, -0.5f));
+            // 방 바닥 여기저기에 장물 자리를 더 둔다.
+            for (int n = Data.I("dungeon.extra_item_spots_per_room"); n > 0; n--)
+            {
+                int lx = r.Next(rc.xMin, rc.xMax), lz = r.Next(rc.yMin, rc.yMax);
+                LootSpots.Add(CellCenter(lx, lz) + new Vector3((float)r.NextDouble() * 1.4f - 0.7f, 0.4f, (float)r.NextDouble() * 1.4f - 0.7f));
+            }
         }
         Shuffle(slots, r);
         int next = 0;

@@ -1,0 +1,74 @@
+﻿key,value,note_ko
+# 돈과 기한
+economy.start_gold_g,60,처음 금고에 든 돈
+economy.expeditions_per_quota,3,상납 한 번까지 떠날 수 있는 원정 횟수
+economy.quota_base_g,300,첫 상납금
+economy.quota_growth_mult,1.5,상납할 때마다 다음 상납금에 곱하는 값
+economy.price_swing_pct,15,같은 등급 안에서 기준가가 위아래로 흔들리는 폭
+# 판매
+sale.ask_min_pct,50,부를 수 있는 가장 낮은 값 (기준가 대비)
+sale.ask_max_pct,200,부를 수 있는 가장 높은 값 (기준가 대비)
+sale.ask_step_pct,5,값 올리기·내리기 버튼 한 번의 폭
+sale.quick_sell_pct,50,급매로 바로 팔 때 받는 값 (기준가 대비)
+# 플레이어 몸 (인간 기준. 종족 배율은 race.csv)
+player.walk_speed_mps,3.2,걷는 속도
+player.sprint_speed_mps,5.2,달리는 속도
+player.crouch_speed_mps,1.6,웅크려 걷는 속도
+player.prone_speed_mps,0.9,엎드려 기는 속도
+player.stand_height_m,1.8,선 키
+player.crouch_height_m,1.1,웅크린 키
+player.prone_height_m,0.5,엎드린 키
+player.jump_speed_mps,4.8,뛰어오르는 속도 (4.8이면 0.8m쯤 뛴다)
+player.gravity_mps2,14,떨어지는 가속도
+player.reach_m,2.6,손이 닿는 거리
+player.shove_cooldown_sec,1,밀치기를 다시 쓸 수 있을 때까지
+player.bob_mult,0.7,걷고 뛸 때 화면 흔들림 세기
+player.stamina_recover_per_sec,0.22,쉬는 동안 1초에 차는 기력 (전체가 1)
+player.stamina_recover_delay_sec,1,달리기를 멈춘 뒤 기력이 차기 시작할 때까지
+player.carry_slow_kg,35,이 무게를 들면 속도가 절반이 된다
+player.town_hp,10,마을에서의 체력
+player.color_p1_hex,3f6fd0,1P 옷 색
+player.color_p2_hex,d04a3f,2P 옷 색
+player.color_p3_hex,3fa85a,3P 옷 색
+player.color_p4_hex,d8b33a,4P 옷 색
+# 빛과 어둠
+light.torch_range_m,9,횃불 빛이 닿는 거리
+light.torch_power,1.45,횃불 밝기
+light.torch_fog,0.095,횃불을 들었을 때 안개 짙기
+light.dark_sight_m,2.2,횃불을 넣었을 때 윤곽이 보이는 거리
+light.dark_power,0.2,횃불을 넣었을 때 윤곽 밝기
+light.dark_fog,0.75,횃불을 넣었을 때 안개 짙기 (클수록 가까이까지 캄캄하다)
+light.adapt_sec,2.7,어둠에 눈이 익는 시간
+# 적의 감각과 끈기 (종류별 수치는 monster.csv)
+monster.see_torch_m,14,횃불 든 사람을 알아보는 거리
+monster.see_dark_m,6,횃불 넣은 사람을 알아보는 거리
+monster.see_crouched_m,3,횃불 넣고 웅크리거나 엎드린 사람을 알아보는 거리
+monster.see_chasing_m,20,쫓는 중에 놓치지 않는 거리
+monster.view_half_angle_deg,55,앞쪽 시야각의 절반
+monster.hear_walk_m,5,걷는 소리가 들리는 거리
+monster.hear_sprint_m,11,뛰는 소리가 들리는 거리
+monster.give_up_sec,4,안 보이는 채로 이만큼 지나면 수색으로 넘어간다
+monster.attack_range_m,1.7,이 거리 안이면 때리려고 멈춘다
+monster.hit_range_m,2.3,휘둘렀을 때 맞는 거리
+monster.wake_torch_m,6.5,잠든 적이 횃불 빛에 깨는 거리
+monster.wake_walk_m,3,잠든 적이 걷는 소리에 깨는 거리
+monster.wake_sprint_m,8,잠든 적이 뛰는 소리에 깨는 거리
+monster.hide_bump_m,0.8,은신처 입구에 이만큼 붙으면 숨은 사람을 알아챈다
+monster.stall_sec,5,쫓기만 하고 이만큼 못 때리면 포기한다
+monster.shun_sec,8,포기한 뒤 그 사람을 못 본 척하는 시간
+# 함정
+trap.trigger_m,0.7,발판을 밟은 것으로 치는 거리
+trap.fuse_sec,0.6,밟고 나서 터질 때까지
+trap.radius_m,3,낙석이 덮치는 반경
+# 짐마차와 장물
+wagon.size_mult,0.7,짐칸 가로·세로 배율 (0.7이면 넓이가 절반)
+item.size_mult,1.4,모든 장물 크기 배율
+# 던전 생성
+dungeon.extra_door_pct,10,맞붙어 있지만 이어지지 않은 방 사이에 문이 더 날 확률
+dungeon.door_pct,70,통로에 문짝이 달릴 확률
+dungeon.door_open_pct,30,문짝이 처음부터 열려 있을 확률
+dungeon.extra_item_spots_per_room,3,방마다 바닥에 더 두는 장물 자리 수
+dungeon.chest_items_min,1,상자 하나에서 나오는 장물 최소
+dungeon.chest_items_max,3,상자 하나에서 나오는 장물 최대
+dungeon.body_items_min,1,시체 하나에서 나오는 유품 최소
+dungeon.body_items_max,3,시체 하나에서 나오는 유품 최대

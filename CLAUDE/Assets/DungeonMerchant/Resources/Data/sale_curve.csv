@@ -1,0 +1,8 @@
+﻿id,ask_pct,chance_pct
+sale_050,50,100
+sale_080,80,95
+sale_100,100,75
+sale_120,120,45
+sale_140,140,20
+sale_170,170,5
+sale_200,200,0

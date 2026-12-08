@@ -19,18 +19,27 @@ public sealed class Monster : MonoBehaviour
         public float voice;   // 목소리 높낮이
     }
 
-    public static readonly Kind[] Kinds =
-    {
-        new Kind { name = "고블린", hp = 3, damage = 2, patrolSpeed = 0.9f, chaseSpeed = 2.3f, windup = 0.45f, recover = 1.2f, height = 1.25f, width = 0.6f, bash = 2.5f, shove = 1.3f, punch = 5f,  voice = 1.5f },
-        new Kind { name = "오크",   hp = 8, damage = 5, patrolSpeed = 1.4f, chaseSpeed = 3.9f, windup = 0.90f, recover = 2.0f, height = 2.30f, width = 1.0f, bash = 0.9f, shove = 0f,   punch = 11f, voice = 0.6f },
-        new Kind { name = "미믹",   hp = 6, damage = 3, patrolSpeed = 2.0f, chaseSpeed = 4.3f, windup = 0.35f, recover = 1.0f, height = 0.65f, width = 0.9f, bash = 4.0f, shove = 1.0f, punch = 4f,  voice = 0.9f },
-    };
+    /// 종류별 수치. Resources/Data/monster.csv에서 읽는다. 순서는 위의 Goblin, Orc, Mimic과 같다.
+    public static readonly Kind[] Kinds = { Load("monster_goblin"), Load("monster_orc"), Load("monster_mimic") };
 
-    // 감지 거리. 횃불을 들면 멀리서 보이고, 불을 끄고 웅크리면 코앞까지 버틴다.
-    public const float SeeTorch = 14f, SeeDark = 6f, SeeCrouched = 3f, SeeChasing = 20f, ViewHalfAngle = 55f;
-    public const float HearWalk = 5f, HearSprint = 11f, GiveUpSeconds = 4f, AttackRange = 1.7f, HitRange = 2.3f;
+    private static Kind Load(string id)
+    {
+        var r = Data.Find("monster", id);
+        return new Kind
+        {
+            name = r.S("name_ko"), hp = r.I("hp"), damage = r.I("damage"), patrolSpeed = r.F("patrol_speed_mps"), chaseSpeed = r.F("chase_speed_mps"),
+            windup = r.F("windup_sec"), recover = r.F("recover_sec"), height = r.F("height_m"), width = r.F("width_m"),
+            bash = r.F("door_bash_sec"), shove = r.F("shove_m"), punch = r.F("punch_mps"), voice = r.F("voice_pitch"),
+        };
+    }
+
+    // 감지 거리. 횃불을 들면 멀리서 보이고, 불을 끄고 웅크리면 코앞까지 버틴다. config.csv의 monster.* 값이다.
+    public static readonly float SeeTorch = Data.F("monster.see_torch_m"), SeeDark = Data.F("monster.see_dark_m"), SeeCrouched = Data.F("monster.see_crouched_m"),
+        SeeChasing = Data.F("monster.see_chasing_m"), ViewHalfAngle = Data.F("monster.view_half_angle_deg");
+    public static readonly float HearWalk = Data.F("monster.hear_walk_m"), HearSprint = Data.F("monster.hear_sprint_m"), GiveUpSeconds = Data.F("monster.give_up_sec"),
+        AttackRange = Data.F("monster.attack_range_m"), HitRange = Data.F("monster.hit_range_m");
     // 잠든 고블린이 깨는 거리
-    public const float WakeTorch = 6.5f, WakeWalk = 3f, WakeSprint = 8f;
+    public static readonly float WakeTorch = Data.F("monster.wake_torch_m"), WakeWalk = Data.F("monster.wake_walk_m"), WakeSprint = Data.F("monster.wake_sprint_m");
 
     public static bool Frozen;   // 자동 점검용: 켜면 모든 적이 생각을 멈춘다
     public int id, type, hp; public S state; public bool bashing;
@@ -88,9 +97,9 @@ public sealed class Monster : MonoBehaviour
         agent.SetDestination(World.PatrolPoints[Random.Range(0, World.PatrolPoints.Count)]);
     }
 
-    public const float BumpRange = 0.8f;   // 숨는 걸 못 봤어도 입구에 이만큼 바짝 붙으면 알아챈다
+    public static readonly float BumpRange = Data.F("monster.hide_bump_m");   // 숨는 걸 못 봤어도 입구에 이만큼 바짝 붙으면 알아챈다
     public bool thaw;   // 자동 점검용: Frozen이어도 이 적은 움직인다
-    public const float StallSeconds = 5f, ShunSeconds = 8f;   // 이만큼 못 때리고 서 있으면 포기하고, 그 뒤 한동안은 그 사람을 못 본 척한다
+    public static readonly float StallSeconds = Data.F("monster.stall_sec"), ShunSeconds = Data.F("monster.shun_sec");   // 이만큼 못 때리고 서 있으면 포기하고, 그 뒤 한동안은 그 사람을 못 본 척한다
     private float stall, shunUntil; private Merc shun;
     private Merc sawWho, caught; private float sawTime, caughtUntil;
 
