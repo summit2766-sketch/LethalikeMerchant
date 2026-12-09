@@ -34,6 +34,9 @@ public sealed class Door : MonoBehaviour
         }
         var knob = World.Box(d.hinge, "손잡이", Vector3.zero, new Vector3(0.08f, 0.08f, 0.22f), new Color(0.7f, 0.6f, 0.3f), false);
         knob.transform.localPosition = new Vector3(Width - 0.18f, 1.05f, 0); knob.transform.localRotation = Quaternion.identity;
+        // 방문은 모형 문짝으로 보인다. 옷장 문은 상자 그대로다.
+        var leaf = closet ? null : Kit.Put(d.hinge, "wall_doorway", panel.transform.position, new Vector3(Width - 0.04f, Height, 0.16f), panel.transform.rotation, Kit.Fit.Stretch, 0, null, null, "_door");
+        if (leaf) foreach (var piece in d.hinge.GetComponentsInChildren<Renderer>()) if (!piece.transform.IsChildOf(leaf.transform)) piece.enabled = false;
         var use = panel.AddComponent<Interactable>();
         use.kind = Interactable.DoorKind; use.id = id; use.prompt = closet ? "E  옷장 문 여닫기" : "E  문 여닫기";
         d.Pose();
@@ -86,12 +89,24 @@ public sealed class Chest : MonoBehaviour
         m.root.transform.SetPositionAndRotation(pos, Quaternion.Euler(0, yaw, 0));
         var wood = new Color(0.33f, 0.22f, 0.12f); var gold = new Color(0.75f, 0.60f, 0.22f);
         m.body = Local(m.root.transform, new Vector3(0, 0.225f, 0), new Vector3(0.9f, 0.45f, 0.6f), wood, true);
-        Local(m.root.transform, new Vector3(0, 0.25f, 0.305f), new Vector3(0.16f, 0.2f, 0.03f), gold, false);
+        var clasp = Local(m.root.transform, new Vector3(0, 0.25f, 0.305f), new Vector3(0.16f, 0.2f, 0.03f), gold, false);
         m.lid = new GameObject("뚜껑").transform;
         m.lid.SetParent(m.root.transform, false);
         m.lid.localPosition = new Vector3(0, 0.45f, -0.3f);
-        Local(m.lid, new Vector3(0, 0.08f, 0.3f), new Vector3(0.94f, 0.16f, 0.64f), wood * 1.25f, false);
-        Local(m.lid, new Vector3(0, 0.08f, 0.3f), new Vector3(0.12f, 0.18f, 0.66f), gold, false);
+        var lidA = Local(m.lid, new Vector3(0, 0.08f, 0.3f), new Vector3(0.94f, 0.16f, 0.64f), wood * 1.25f, false);
+        var lidB = Local(m.lid, new Vector3(0, 0.08f, 0.3f), new Vector3(0.12f, 0.18f, 0.66f), gold, false);
+        // 모형이 있으면 겉모습을 바꾼다. 뚜껑 조각이 따로 있으면 뚜껑 축에 달아 같이 열리게 한다.
+        var look = Kit.Put(m.root.transform, "chest", m.root.transform.TransformPoint(0, 0.225f, 0), new Vector3(0.9f, 0.45f, 0.6f), m.root.transform.rotation, Kit.Fit.Stretch, 0, "lid");
+        if (look)
+        {
+            m.body.GetComponent<Renderer>().enabled = false; clasp.GetComponent<Renderer>().enabled = false;
+            foreach (var part in look.GetComponentsInChildren<Renderer>())
+            {
+                if (!part.name.Contains("lid")) continue;
+                part.transform.SetParent(m.lid, true);
+                lidA.GetComponent<Renderer>().enabled = false; lidB.GetComponent<Renderer>().enabled = false;
+            }
+        }
         if (teeth)
         {
             for (int i = 0; i < 6; i++) Local(m.lid, new Vector3(-0.36f + i * 0.145f, -0.04f, 0.58f), new Vector3(0.07f, 0.09f, 0.05f), Color.white, false);

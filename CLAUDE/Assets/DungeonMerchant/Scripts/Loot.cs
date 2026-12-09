@@ -12,7 +12,7 @@ public sealed class Loot : MonoBehaviour
         public string name; public bool twoHanded, weapon, fragile; public float weight;
         public int maxDurability;   // 0이면 닳지 않는다. 검은 휘두른 횟수, 깨지는 물건은 상태(%)
         public int[] price;         // 하품 / 보통 / 상급 기준가
-        public Vector3 size; public Color color;
+        public Vector3 size; public Color color; public string model;
     }
 
     /// 장물 종류. Resources/Data/item.csv에서 읽는다.
@@ -38,7 +38,7 @@ public sealed class Loot : MonoBehaviour
             {
                 name = r.S("name_ko"), weight = r.F("weight_kg"), twoHanded = r.B("is_two_handed"), weapon = r.B("is_weapon"), fragile = r.B("is_fragile"),
                 maxDurability = r.I("max_durability"), price = new[] { r.I("price_low_g"), r.I("price_mid_g"), r.I("price_high_g") },
-                size = new Vector3(r.F("size_x_m"), r.F("size_y_m"), r.F("size_z_m")) * scale, color = r.C("color_hex"),
+                size = new Vector3(r.F("size_x_m"), r.F("size_y_m"), r.F("size_z_m")) * scale, color = r.C("color_hex"), model = r.Has("model") ? r.S("model") : "",
             };
         }
         return list;
@@ -67,7 +67,7 @@ public sealed class Loot : MonoBehaviour
     public ulong holder, lastHolder;
     public Rigidbody body;
     public Vector3 netPos; public Quaternion netRot = Quaternion.identity;
-    private Collider hit; private Renderer skin; private float armed;
+    private Collider hit; private Renderer skin; private GameObject look; private float armed;
 
     public Def Info => Defs[kind];
 
@@ -83,6 +83,9 @@ public sealed class Loot : MonoBehaviour
         l.hit = go.GetComponent<Collider>();
         l.skin = go.GetComponent<Renderer>();
         l.skin.sharedMaterial = World.Mat(Defs[kind].color);
+        // item.csv의 model 열에 모형 이름이 있으면 상자 대신 그 모형으로 보인다.
+        l.look = Kit.Put(go.transform, Defs[kind].model, pos, Defs[kind].size, Quaternion.identity, Kit.Fit.Middle);
+        if (l.look) l.skin.enabled = false;
         l.body = go.AddComponent<Rigidbody>();
         l.body.mass = Mathf.Max(0.5f, Defs[kind].weight);
         l.body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
@@ -131,17 +134,23 @@ public sealed class Loot : MonoBehaviour
         if (Info.fragile && speed > 3.5f) Game.I.DamageLoot(this, Mathf.RoundToInt((speed - 3.5f) * 14f));
     }
 
+    private void Show(bool on)
+    {
+        if (!look) { skin.enabled = on; return; }
+        if (look.activeSelf != on) look.SetActive(on);
+    }
+
     private void LateUpdate()
     {
         if (state == St.Held)
         {
             Merc m = null;
             bool show = Game.I.mercs.TryGetValue(holder, out m) && (slot == TwoHandSlot || m.selected == slot);
-            skin.enabled = show;
+            Show(show);
             if (show) transform.SetPositionAndRotation(m.HandPos(slot == TwoHandSlot), m.HandRot(Info.weapon));
             return;
         }
-        skin.enabled = true;
+        Show(true);
         if (Net.IsHost) return;
         float k = 1f - Mathf.Exp(-18f * Time.deltaTime);
         transform.SetPositionAndRotation(Vector3.Lerp(transform.position, netPos, k), Quaternion.Slerp(transform.rotation, netRot, k));

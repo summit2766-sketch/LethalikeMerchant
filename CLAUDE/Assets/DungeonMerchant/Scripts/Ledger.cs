@@ -11,8 +11,8 @@ public sealed class Ledger
 {
     public struct Race
     {
-        public string id, name, note; public bool selectable, oneSlot, priceSight, ears;
-        public float hp, speed, stamina, jump, height, bulk, nose; public Color skin;
+        public string id, name, note, model; public bool selectable, oneSlot, priceSight, ears;
+        public float hp, speed, stamina, jump, height, bulk, nose; public Color skin, tint;
     }
     public struct Star { public int star, cost, hp; public float speed, sprintSeconds; }
     public struct Quest { public string name, note; public int rooms, loot, chests, bodies, goblins, sleepers, orcs, mimics, mines, pits; public float bigChance; }
@@ -52,7 +52,7 @@ public sealed class Ledger
                 id = r.Id, name = r.S("name_ko"), note = r.S("note_ko"), selectable = r.B("is_selectable"),
                 hp = r.F("hp_mult"), speed = r.F("speed_mult"), stamina = r.F("stamina_mult"), jump = r.F("jump_mult"),
                 height = r.F("height_mult"), bulk = r.F("bulk_mult"), oneSlot = r.B("is_one_slot_all"), priceSight = r.B("is_price_sight"),
-                ears = r.B("has_big_ears"), skin = r.C("skin_hex"), nose = r.F("nose_m"),
+                ears = r.B("has_big_ears"), skin = r.C("skin_hex"), nose = r.F("nose_m"), model = r.Has("model") ? r.S("model") : "", tint = r.Has("model_tint_hex") ? r.C("model_tint_hex") : Color.white,
             };
         }
         return list;

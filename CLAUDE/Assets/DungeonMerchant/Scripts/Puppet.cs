@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 /// 상자로 조립한 인형 몸. 적과 동료가 함께 쓴다.
@@ -11,11 +12,14 @@ public sealed class Puppet
         public bool ears, tusks, hat, pack; // 큰 귀, 엄니, 모자, 등짐
         public int weapon;                  // 0 없음, 1 단검, 2 몽둥이
         public float nose;                  // 코 길이
+        public string model, blade;         // 모형 이름(Resources/Kit/Chars), 손에 든 무기 조각 이름
+        public Color tint;                  // 모형 전체에 입히는 색조. 안 정하면 원래 색
+        public bool team;                   // 망토를 옷 색(cloth)으로 칠한다. 용병의 자리 색을 보이는 데 쓴다
     }
 
-    public static readonly Style Goblin = new Style { height = 1.25f, bulk = 0.50f, skin = new Color(0.40f, 0.62f, 0.25f), cloth = new Color(0.42f, 0.30f, 0.18f), accent = new Color(0.75f, 0.75f, 0.80f), ears = true, weapon = 1, nose = 0.16f };
-    public static readonly Style Orc = new Style { height = 2.30f, bulk = 0.95f, skin = new Color(0.45f, 0.50f, 0.35f), cloth = new Color(0.35f, 0.16f, 0.14f), accent = new Color(0.33f, 0.24f, 0.15f), tusks = true, weapon = 2, nose = 0.08f };
-    public static readonly Style Human = new Style { height = 1.78f, bulk = 0.55f, skin = new Color(0.90f, 0.72f, 0.58f), cloth = new Color(0.25f, 0.40f, 0.62f), accent = new Color(0.45f, 0.30f, 0.15f), hat = true, pack = true, nose = 0.07f };
+    public static readonly Style Goblin = new Style { height = 1.25f, bulk = 0.50f, skin = new Color(0.40f, 0.62f, 0.25f), cloth = new Color(0.42f, 0.30f, 0.18f), accent = new Color(0.75f, 0.75f, 0.80f), ears = true, weapon = 1, nose = 0.16f, model = "Rogue", blade = "Knife", tint = new Color(0.50f, 0.85f, 0.42f) };
+    public static readonly Style Orc = new Style { height = 2.30f, bulk = 0.95f, skin = new Color(0.45f, 0.50f, 0.35f), cloth = new Color(0.35f, 0.16f, 0.14f), accent = new Color(0.33f, 0.24f, 0.15f), tusks = true, weapon = 2, nose = 0.08f, model = "Barbarian", blade = "1H_Axe", tint = new Color(0.72f, 0.92f, 0.62f) };
+    public static readonly Style Human = new Style { height = 1.78f, bulk = 0.55f, skin = new Color(0.90f, 0.72f, 0.58f), cloth = new Color(0.25f, 0.40f, 0.62f), accent = new Color(0.45f, 0.30f, 0.15f), hat = true, pack = true, nose = 0.07f, model = "Knight" };
 
     public readonly Transform root;
     public GameObject torchProp;
@@ -23,6 +27,53 @@ public sealed class Puppet
     private readonly Transform hips, head, armL, armR, legL, legR;
     private readonly Style s;
     private float phase, lie, raise; private int lastBeat;
+    private Animation anim; private string playing;
+    private static readonly Dictionary<string, float> tall = new Dictionary<string, float>();   // 모형의 원래 키
+
+    /// 모형으로 몸을 만든다. 모형이나 동작이 없으면 false를 돌려주고, 그때는 상자 몸으로 만든다.
+    private Transform BuildModel(Transform parent)
+    {
+        if (string.IsNullOrEmpty(s.model)) return null;
+        var prefab = Resources.Load<GameObject>("Kit/Chars/" + s.model);
+        if (!prefab) return null;
+        var made = Object.Instantiate(prefab, Vector3.zero, Quaternion.identity);
+        var motion = made.GetComponent<Animation>();
+        if (!motion || motion["Idle"] == null) { Kill(made); return null; }
+        string[] bodyParts = { "_Body", "_Head", "_ArmLeft", "_ArmRight", "_LegLeft", "_LegRight", "_Cape", "_Hat", "_Helmet" };
+        var paint = Kit.Paint("Kit/Chars/" + s.model.ToLower() + "_texture", s.tint.a > 0f ? s.tint : Color.white);
+        float top = 0f;
+        foreach (var r in made.GetComponentsInChildren<Renderer>())
+        {
+            bool body = false; foreach (var part in bodyParts) body |= r.name.EndsWith(part);
+            if (!body && r.name != s.blade) { r.enabled = false; continue; }
+            // 용병은 망토와 모자·투구를 자리 색으로 칠해 누가 누구인지 알아보게 한다.
+            bool badge = s.team && (r.name.EndsWith("_Cape") || r.name.EndsWith("_Hat") || r.name.EndsWith("_Helmet"));
+            r.sharedMaterial = badge ? World.Mat(s.cloth) : paint;
+            if (body) top = Mathf.Max(top, r.bounds.max.y);
+        }
+        if (!tall.ContainsKey(s.model)) tall[s.model] = top;
+        float full = tall[s.model];
+        if (full < 0.01f) { Kill(made); return null; }
+        var body0 = Pivot(parent, "몸", Vector3.zero);
+        float k = s.height / full;
+        // 키에 견주어 어깨가 넓은 종족은 옆으로 더 퍼진다.
+        float stocky = Mathf.Clamp(Mathf.Sqrt((s.bulk / 0.55f) / (s.height / 1.78f)), 0.8f, 1.5f);
+        made.transform.SetParent(body0, false);
+        made.transform.localScale = Vector3.Scale(made.transform.localScale, new Vector3(k * stocky, k, k * stocky));
+        anim = motion; anim.playAutomatically = false; anim.Stop();
+        anim.Play("Idle"); anim.Sample();   // 처음부터 팔을 내린 자세로 선다
+        Transform hand = null;
+        foreach (var t in made.GetComponentsInChildren<Transform>()) if (t.name == "handslot.l") hand = t;
+        // 횃불: 왼손에 쥔다.
+        torchProp = Kit.Put(null, "torch", Vector3.zero, new Vector3(0.2f, 0.42f, 0.2f) * (s.height / 1.78f), Quaternion.identity, Kit.Fit.Middle);
+        if (!torchProp) torchProp = new GameObject("횃불");
+        if (hand) { torchProp.transform.SetPositionAndRotation(hand.position, hand.rotation); torchProp.transform.SetParent(hand, true); }
+        else torchProp.transform.SetParent(body0, false);
+        torchProp.SetActive(false);
+        return body0;
+    }
+
+    private static void Kill(Object o) { if (Application.isPlaying) Object.Destroy(o); else Object.DestroyImmediate(o); }
 
     private static GameObject Part(Transform parent, Vector3 local, Vector3 size, Color color)
     {
@@ -49,6 +100,8 @@ public sealed class Puppet
         s = style;
         float h = s.height, w = s.bulk, leg = 0.42f * h, body = 0.34f * h, face = 0.24f * h;
         var dark = s.cloth * 0.6f; dark.a = 1f;
+        root = BuildModel(parent);
+        if (root) return;
         root = Pivot(parent, "몸", Vector3.zero);
         hips = Pivot(root, "허리", Vector3.up * leg);
 
@@ -111,6 +164,25 @@ public sealed class Puppet
         float sin = Mathf.Sin(phase), stamp = Mathf.Abs(sin);
         int beat = Mathf.FloorToInt(phase / Mathf.PI);
         Stepped = beat != lastBeat && move > 0.3f && !dead; lastBeat = beat;
+        if (anim)
+        {
+            // 모형 몸: 준비된 동작을 골라 튼다.
+            string clip = dead ? "Death_A" : windup ? "1H_Melee_Attack_Chop" : speed > 3.0f ? "Running_A" : speed > 0.25f ? "Walking_A" : "Idle";
+            var state = anim[clip];
+            if (state != null)
+            {
+                if (clip != playing)
+                {
+                    state.wrapMode = dead || windup ? WrapMode.ClampForever : WrapMode.Loop;
+                    anim.CrossFade(clip, 0.15f); playing = clip;
+                }
+                if (clip == "Walking_A") state.speed = Mathf.Clamp(speed / 1.6f, 0.6f, 1.8f) * (1.5f / Mathf.Max(0.9f, h));
+                else if (clip == "Running_A") state.speed = Mathf.Clamp(speed / 4.5f, 0.7f, 1.5f) * (1.5f / Mathf.Max(0.9f, h));
+            }
+            root.localRotation = Quaternion.identity; root.localPosition = Vector3.zero;
+            root.localScale = new Vector3(1, crouch ? 0.62f : 1f, 1);
+            return;
+        }
 
         lie = Mathf.MoveTowards(lie, dead ? 1f : 0f, dt * 3.5f);
         raise = Mathf.MoveTowards(raise, windup ? 1f : 0f, dt * (windup ? 5f : 9f));

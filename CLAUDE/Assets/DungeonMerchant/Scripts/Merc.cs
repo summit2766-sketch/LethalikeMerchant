@@ -39,6 +39,7 @@ public sealed class Merc : MonoBehaviour
     {
         var st = Puppet.Human;
         st.height *= b.height; st.bulk *= b.bulk; st.skin = b.skin; st.ears = b.ears; st.nose = b.nose; st.cloth = SeatColors[Mathf.Clamp(seat, 0, SeatColors.Length - 1)];
+        st.model = b.model; st.tint = b.tint; st.team = true; st.blade = null;
         return st;
     }
 
@@ -55,7 +56,7 @@ public sealed class Merc : MonoBehaviour
 
     public Camera cam;
     public Loot aimLoot; public Interactable aimThing;
-    private CharacterController cc; private Light torch, nightEye; private GameObject torchProp, corpse; private Puppet puppet;
+    private CharacterController cc; private Light torch, nightEye; private GameObject torchProp, torchFire, corpse, dust; private Puppet puppet;
     private float fall, launch, sinceSprint, adapt, bobPhase, bobAmount, pace, landDip, torchSeed, shake, shoveWait, pushTime = -9f, deadTime;
     private bool exhausted, wasGrounded = true; private int lastBeat;
     private Vector3 lastPos, handBob, knock;
@@ -81,8 +82,20 @@ public sealed class Merc : MonoBehaviour
             m.cam.nearClipPlane = 0.05f; m.cam.farClipPlane = 200f; m.cam.fieldOfView = 72f; m.cam.clearFlags = CameraClearFlags.SolidColor;
             eye.AddComponent<AudioListener>();
             m.torch = NewLight(eye.transform, new Vector3(-0.2f, 0f, 0.1f), flame, TorchRange, TorchPower, true);
-            m.torchProp = World.Box(eye.transform, "횃불", eye.transform.TransformPoint(-0.32f, -0.22f, 0.5f), new Vector3(0.06f, 0.3f, 0.06f), flame, false);
+            m.torchProp = World.Box(eye.transform, "횃불", eye.transform.TransformPoint(-0.32f, -0.22f, 0.5f), new Vector3(0.06f, 0.3f, 0.06f), new Color(0.17f, 0.11f, 0.07f), false);
             m.torchProp.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;   // 제 그림자가 화면을 가리지 않게
+            var stick = Kit.Put(eye.transform, "torch", m.torchProp.transform.position, new Vector3(0.13f, 0.3f, 0.13f), eye.transform.rotation, Kit.Fit.Middle);
+            if (stick)
+            {
+                stick.transform.SetParent(m.torchProp.transform, true);
+                m.torchProp.GetComponent<Renderer>().enabled = false;
+                foreach (var part in stick.GetComponentsInChildren<Renderer>()) part.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            var tip = World.Box(m.torchProp.transform, "횃불 불씨", m.torchProp.transform.TransformPoint(0f, 0.5f, 0f), new Vector3(0.075f, 0.09f, 0.075f), flame, false);
+            tip.GetComponent<Renderer>().sharedMaterial = Flame.Ember; tip.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            m.torchFire = Flame.Sparks(eye.transform, m.torchProp.transform.TransformPoint(0f, 0.62f, 0f), 0.07f).gameObject;   // 막대가 길쭉하게 늘려져 있어 막대 밑에 달면 불꽃도 늘어난다
+            eye.AddComponent<Fx>();
+            m.dust = Flame.Dust(go.transform);
             // 횃불을 넣었을 때 가까운 윤곽만 겨우 보이게 하는 약한 빛. 멀수록 어둡다.
             m.nightEye = NewLight(eye.transform, Vector3.zero, new Color(0.55f, 0.65f, 0.85f), DarkSight, 0f, false);
         }
@@ -436,7 +449,10 @@ public sealed class Merc : MonoBehaviour
         torch.enabled = torchLit;
         torch.intensity = Flicker();
         torchProp.SetActive(torchLit);
+        torchFire.SetActive(torchLit);
+        if (dust && dust.activeSelf != (dungeon && torchLit)) dust.SetActive(dungeon && torchLit);
         torchProp.transform.localPosition = new Vector3(-0.32f, -0.22f, 0.5f) + handBob;
+        torchFire.transform.position = torchProp.transform.TransformPoint(0f, 0.62f, 0f);
         // 횃불을 넣으면 눈이 천천히 익숙해지고, 다시 켜면 바로 사라진다.
         bool dark = dungeon && !torchLit;
         adapt = Mathf.MoveTowards(adapt, dark ? 1f : 0f, Time.deltaTime / (dark ? AdaptSeconds : 0.3f));

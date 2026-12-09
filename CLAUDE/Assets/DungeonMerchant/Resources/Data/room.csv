@@ -1,0 +1,8 @@
+﻿id,name_ko,pick_weight,shelf_weight,crates_weight,barrels_weight,bones_weight,table_weight,bed_weight,cart_weight,curtain_weight,rack_weight,sacks_weight,rubble_weight,center_pillar_weight,center_table_weight,center_statue_weight,center_fire_weight
+# 방 종류. pick_weight가 클수록 자주 나온다. *_weight는 그 방의 벽 자리에 놓이는 가구 비율이고 center_*는 큰 방 한가운데 놓이는 것의 비율이다
+room_storage,창고,22,10,30,30,0,0,0,10,0,0,20,0,60,10,10,20
+room_barracks,숙소,20,10,10,0,0,10,40,0,10,20,0,0,10,40,10,40
+room_dining,식당,16,15,10,20,0,35,0,0,10,0,10,0,10,75,5,10
+room_crypt,납골당,14,10,0,0,40,0,0,0,10,5,10,25,30,0,60,10
+room_armory,무기고,14,15,20,10,0,10,0,0,0,45,0,0,50,10,40,0
+room_ruin,무너진 방,14,0,10,5,20,0,0,10,0,0,10,45,45,0,15,40

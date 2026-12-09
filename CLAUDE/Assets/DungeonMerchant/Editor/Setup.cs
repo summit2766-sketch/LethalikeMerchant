@@ -152,6 +152,7 @@ public static class Setup
         foreach (var item in g.loot.Values) if (!Reachable(item.transform.position)) blocked++;
         foreach (var c in World.Chests) if (!Reachable(c.transform.position + c.transform.forward * 0.8f)) blocked++;
         foreach (var hd in World.Hides) if (!Reachable(hd.front)) blocked++;
+        log.Add("방 종류: " + string.Join(", ", World.RoomNames));
         int lowHides = 0; foreach (var hd in World.Hides) if (hd.low) lowHides++;
         log.Add("은신처 " + World.Hides.Count + "곳 (웅크려 들어가는 곳 " + lowHides + ")");
         if (World.Hides.Count < World.PatrolPoints.Count) { Fail("은신처가 방 수보다 적음"); return false; }

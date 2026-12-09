@@ -37,6 +37,7 @@ public sealed class Game : MonoBehaviour
     {
         if (I) return;
         Data.Preload();
+        QualitySettings.pixelLightCount = Mathf.Max(QualitySettings.pixelLightCount, 6);   // 벽 횃불 여러 개가 한 방을 비춘다
         var go = new GameObject("던전 상인");
         DontDestroyOnLoad(go);
         go.AddComponent<Game>();

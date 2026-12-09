@@ -55,3 +55,16 @@
 ## 아직 코드에 남아 있는 것
 
 은신처·가구·마을 건물의 모양과 치수, 화면 글귀, 소리는 코드에 있다.
+
+## item.csv의 model 열
+
+`model`에는 `Resources/Kit/` 안의 모형 파일 이름(확장자 없이, 예: `candle_triple`)을 적는다. 비워 두면 색칠한 상자로 보인다. 모형은 `size_*_m` 크기 안에 비율을 지켜 들어간다.
+
+## room.csv
+
+방 종류 표. `pick_weight`는 그 종류가 뽑힐 비율, `<가구>_weight`는 그 방의 벽 자리에 놓이는 가구 비율, `center_<이름>_weight`는 큰 방 한가운데 놓이는 것(pillar 기둥, table 긴 식탁, statue 석상, fire 모닥불)의 비율이다. 0이면 안 나온다.
+
+## race.csv의 model 열
+
+`model`은 `Resources/Kit/Chars/` 안의 캐릭터 모형 이름(Knight, Mage, Barbarian, Rogue), `model_tint_hex`는 모형 전체에 입히는 색조다(ffffff면 원래 색).
+

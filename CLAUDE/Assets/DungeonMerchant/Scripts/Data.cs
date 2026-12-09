@@ -41,7 +41,7 @@ public static class Data
     /// 게임이 뜨자마자 모든 테이블을 읽어 둔다. (Unity는 컴포넌트가 만들어지는 도중에는 파일을 못 읽게 한다)
     public static void Preload()
     {
-        foreach (var name in new[] { "config", "item", "quest", "race", "merc_star", "monster", "grade", "sale_curve" }) Table(name);
+        foreach (var name in new[] { "config", "item", "quest", "race", "merc_star", "monster", "grade", "sale_curve", "room" }) Table(name);
         Config("economy.start_gold_g");
     }
 
