@@ -176,6 +176,9 @@ public sealed class Game : MonoBehaviour
                 if (m.alive && m.transform.position.y < -4f) DamageMerc(m, 999);   // 구덩이에 떨어졌다
                 anyAlive |= m.alive;
             }
+            // 오래 머물수록 적이 늘어난다. 한 번에 하나씩, 의뢰의 최대 위험도까지.
+            waveTimer -= Time.deltaTime;
+            if (waveTimer <= 0f) { var quest = Ledger.Quests[ledger.quest]; waveTimer = quest.waveSeconds; if (!Monster.Frozen) SpawnFoe(quest, quest.powerMax, true); }
             if (mercs.Count > 0 && !anyAlive) { phase = Phase.Wiped; phaseTimer = 3f; Banner("용병단이 전멸했다. 마차의 화물도 잃었다."); }
         }
         else if (phase == Phase.Leaving || phase == Phase.Wiped)
@@ -222,24 +225,9 @@ public sealed class Game : MonoBehaviour
             SpawnLoot(Loot.Roll(rng, Loot.FloorWeight, big), p, Vector3.zero);
         }
 
-        int foe = 0;
-        var posts = World.PatrolPoints.FindAll(p => Vector3.Distance(p, World.Entrance) > 12f);
-        for (int n = 0; n < quest.goblins + quest.orcs && posts.Count > 0; n++, foe++)
-        {
-            int pick = rng.Next(posts.Count); var p = posts[pick]; posts.RemoveAt(pick);
-            monsters[foe] = Monster.Create(foe, n < quest.goblins ? Monster.Goblin : Monster.Orc, p, rng.Next(360), false);
-        }
-        var nooks = new List<World.Spot>(World.Nooks);
-        for (int n = 0; n < quest.sleepers && nooks.Count > 0; n++, foe++)
-        {
-            int pick = rng.Next(nooks.Count); var s = nooks[pick]; nooks.RemoveAt(pick);
-            monsters[foe] = Monster.Create(foe, Monster.Goblin, s.pos, s.yaw, true);
-        }
-        for (int n = 0; n < quest.mimics && quest.chests + n < World.ChestSpots.Count; n++, foe++)
-        {
-            var s = World.ChestSpots[quest.chests + n];
-            monsters[foe] = Monster.Create(foe, Monster.Mimic, s.pos, s.yaw, true);
-        }
+        // 적 배치. 의뢰마다 위험도 예산이 있고 적마다 드는 위험도가 다르다. 예산이 찰 때까지 비율대로 뽑아 놓는다.
+        nextFoeId = 0; spareChest = quest.chests; waveTimer = quest.waveSeconds;
+        while (SpawnFoe(quest, quest.powerStart, false)) { }
 
         foreach (var m in mercs.Values) { int hp = Ledger.MercHp(m.race, m.star); m.SetAuthoritative(hp, hp, true, -1, -1, -1, -1); }
         World.Wagon.ResetOpen();
@@ -278,11 +266,50 @@ public sealed class Game : MonoBehaviour
         Banner(ledger.Overdue ? result + " 상납 기한이다." : result + " 남은 원정 " + ledger.expeditionsLeft + "회.");
     }
 
+    private int nextFoeId, spareChest; private float waveTimer;
+    public static readonly float SpawnFar = Data.F("monster.spawn_far_m");
+
+    /// 살아 있는 적의 위험도 합.
+    public int FoePower() { int sum = 0; foreach (var f in monsters.Values) if (f.state != Monster.S.Dead) sum += f.Info.power; return sum; }
+
+    /// 예산 안에서 적 하나를 뽑아 놓는다. 더 놓을 수 없으면 false.
+    /// late면 원정 도중에 늘어나는 적이다: 돌아다니는 적만, 모든 용병에게서 먼 방에 나온다.
+    private bool SpawnFoe(Ledger.Quest quest, int budget, bool late)
+    {
+        if (nextFoeId >= 250) return false;
+        int room = budget - FoePower();
+        var count = new int[Monster.Kinds.Length];
+        foreach (var f in monsters.Values) if (f.state != Monster.S.Dead) count[f.type]++;
+        var posts = World.PatrolPoints.FindAll(p =>
+        {
+            if (Vector3.Distance(p, World.Entrance) <= 12f) return false;
+            foreach (var f in monsters.Values) if (Vector3.Distance(f.transform.position, p) < 3f) return false;
+            if (late) foreach (var m in mercs.Values) if (m.alive && Vector3.Distance(m.transform.position, p) < SpawnFar) return false;
+            return true;
+        });
+        var nooks = World.Nooks.FindAll(n => { foreach (var f in monsters.Values) if (Vector3.Distance(f.transform.position, n.pos) < 2f) return false; return true; });
+        float total = 0f; var weight = new float[Monster.Kinds.Length];
+        for (int t = 0; t < weight.Length; t++)
+        {
+            bool fits = Monster.Kinds[t].power <= room && count[t] < Monster.Kinds[t].maxCount;
+            if (t == Monster.Mimic) fits &= !late && spareChest < World.ChestSpots.Count; else fits &= posts.Count > 0;
+            weight[t] = fits ? quest.foeWeight[t] : 0f; total += weight[t];
+        }
+        if (total <= 0f) return false;
+        int type = 0; double roll = rng.NextDouble() * total;
+        for (int t = 0; t < weight.Length; t++) { roll -= weight[t]; if (roll < 0) { type = t; break; } }
+        int id = nextFoeId++;
+        if (type == Monster.Mimic) { var s = World.ChestSpots[spareChest++]; monsters[id] = Monster.Create(id, type, s.pos, s.yaw, true); }
+        else if (type == Monster.Goblin && !late && nooks.Count > 0 && rng.NextDouble() < quest.asleepChance) { var s = nooks[rng.Next(nooks.Count)]; monsters[id] = Monster.Create(id, type, s.pos, s.yaw, true); }
+        else monsters[id] = Monster.Create(id, type, posts[rng.Next(posts.Count)], rng.Next(360), false);
+        return true;
+    }
+
     private void ClearExpedition()
     {
         foreach (var l in loot.Values) if (l) Destroy(l.gameObject);
         foreach (var m in monsters.Values) if (m) Destroy(m.gameObject);
-        loot.Clear(); monsters.Clear();
+        loot.Clear(); monsters.Clear(); Loot.Recent.Clear();
     }
 
     /// 날려 보내는 힘. 맞는 쪽 화면에서 실제로 밀려난다.
@@ -399,7 +426,7 @@ public sealed class Game : MonoBehaviour
         switch (r.type)
         {
             case Req.Pickup:
-                if (!item || item.state != Loot.St.World || m.twoHanded >= 0) return;
+                if (!item || item.state != Loot.St.World || item.thief || m.twoHanded >= 0) return;
                 if (Vector3.Distance(item.transform.position, m.Chest) > Merc.Reach + 1.5f) return;
                 if (Ledger.Races[m.race < 0 ? Ledger.HumanRace : m.race].priceSight) item.known = true;
                 if (item.Info.twoHanded && !Ledger.Races[m.race < 0 ? Ledger.HumanRace : m.race].oneSlot)   // 힘센 종족은 큰 장물도 허리띠 칸에 넣는다

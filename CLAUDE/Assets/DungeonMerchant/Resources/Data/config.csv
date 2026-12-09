@@ -35,9 +35,9 @@ player.color_p4_hex,d8b33a,4P 옷 색
 light.torch_range_m,9,횃불 빛이 닿는 거리
 light.torch_power,1.45,횃불 밝기
 light.torch_fog,0.095,횃불을 들었을 때 안개 짙기
-light.dark_sight_m,2.2,횃불을 넣었을 때 윤곽이 보이는 거리
+light.dark_sight_m,3.2,횃불을 넣었을 때 윤곽이 보이는 거리
 light.dark_power,0.2,횃불을 넣었을 때 윤곽 밝기
-light.dark_fog,0.75,횃불을 넣었을 때 안개 짙기 (클수록 가까이까지 캄캄하다)
+light.dark_fog,0.55,횃불을 넣었을 때 안개 짙기 (클수록 가까이까지 캄캄하다)
 light.adapt_sec,2.7,어둠에 눈이 익는 시간
 light.wall_torch_range_m,6,벽 횃불 빛이 닿는 거리
 light.wall_torch_power,1.1,벽 횃불 밝기
@@ -91,3 +91,7 @@ dungeon.chest_items_min,1,상자 하나에서 나오는 장물 최소
 dungeon.chest_items_max,3,상자 하나에서 나오는 장물 최대
 dungeon.body_items_min,1,시체 하나에서 나오는 유품 최소
 dungeon.body_items_max,3,시체 하나에서 나오는 유품 최대
+monster.spawn_far_m,14,도중에 늘어나는 적은 모든 용병에게서 이만큼 떨어진 방에서 나온다
+monster.goblin_loot_sight_m,7,고블린이 바닥에 떨어진 장물을 알아보는 거리
+monster.goblin_grudge_sec,20,맞은 고블린이 빈손인 사람에게도 덤비는 시간
+player.two_hand_speed_mult,0.8,두 손 장물을 들었을 때 이동 속도 배율 (무게로 느려지는 것과 따로 곱한다)

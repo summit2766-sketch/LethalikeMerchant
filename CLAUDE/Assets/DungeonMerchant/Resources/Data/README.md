@@ -40,7 +40,7 @@
 | `_ko` | 화면에 나오는 한글 | `name_ko`, `note_ko` |
 
 - 참·거짓 열은 `is_` 또는 `has_`로 시작하고 값은 `1` 또는 `0`이다: `is_two_handed`, `has_big_ears`.
-- 개수 열은 단위 없이 복수형으로 쓴다: `rooms`, `chests`, `goblins`.
+- 개수 열은 단위 없이 복수형으로 쓴다: `rooms`, `chests`, `traps`.
 
 ## 고칠 때 알아둘 것
 

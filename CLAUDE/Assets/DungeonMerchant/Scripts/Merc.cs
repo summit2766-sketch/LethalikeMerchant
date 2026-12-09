@@ -10,7 +10,7 @@ public sealed class Merc : MonoBehaviour
     public static readonly float WalkSpeed = Data.F("player.walk_speed_mps"), SprintSpeed = Data.F("player.sprint_speed_mps"), CrouchSpeed = Data.F("player.crouch_speed_mps"), ProneSpeed = Data.F("player.prone_speed_mps");
     public static readonly float StandHeight = Data.F("player.stand_height_m"), CrouchHeight = Data.F("player.crouch_height_m"), ProneHeight = Data.F("player.prone_height_m");
     public static readonly float JumpSpeed = Data.F("player.jump_speed_mps"), Gravity = Data.F("player.gravity_mps2"), BobScale = Data.F("player.bob_mult");
-    public static readonly float Reach = Data.F("player.reach_m"), ShoveCooldown = Data.F("player.shove_cooldown_sec"), CarrySlow = Data.F("player.carry_slow_kg");
+    public static readonly float Reach = Data.F("player.reach_m"), ShoveCooldown = Data.F("player.shove_cooldown_sec"), CarrySlow = Data.F("player.carry_slow_kg"), TwoHandSpeed = Data.F("player.two_hand_speed_mult");
     public static readonly float StaminaRecover = Data.F("player.stamina_recover_per_sec"), StaminaDelay = Data.F("player.stamina_recover_delay_sec");
     public static readonly int TownHp = Data.I("player.town_hp");
     // 밝기. 횃불을 넣으면 DarkSight 거리 안쪽 윤곽만 겨우 보이고 그 너머는 안개에 묻힌다.
@@ -190,6 +190,9 @@ public sealed class Merc : MonoBehaviour
 
     private void OnDestroy() { if (corpse) Destroy(corpse); }
 
+    /// 장물을 하나라도 지니고 있는가. 고블린은 이런 사람만 노린다.
+    public bool Carrying => twoHanded >= 0 || slots[1] >= 0 || slots[2] >= 0 || slots[3] >= 0;
+
     public float CarriedWeight()
     {
         float w = 0f;
@@ -315,7 +318,7 @@ public sealed class Merc : MonoBehaviour
             if (sinceSprint > StaminaDelay) stamina = Mathf.Min(1f, stamina + dt * StaminaRecover);
             if (stamina > 0.35f) exhausted = false;
         }
-        float speed = (prone ? ProneSpeed : crouch ? CrouchSpeed : sprint ? SprintSpeed : WalkSpeed) * rank.speed * body.speed / (1f + CarriedWeight() / CarrySlow);
+        float speed = (prone ? ProneSpeed : crouch ? CrouchSpeed : sprint ? SprintSpeed : WalkSpeed) * rank.speed * body.speed / (1f + CarriedWeight() / CarrySlow) * (twoHanded >= 0 ? TwoHandSpeed : 1f);
 
         if (airborne > 0f) airborne -= dt;
         bool grounded = cc.isGrounded && airborne <= 0f;   // 막 뛰어오른 직후에는 땅에 붙은 것으로 치지 않는다

@@ -15,7 +15,7 @@ public sealed class Ledger
         public float hp, speed, stamina, jump, height, bulk, nose; public Color skin, tint;
     }
     public struct Star { public int star, cost, hp; public float speed, sprintSeconds; }
-    public struct Quest { public string name, note; public int rooms, loot, chests, bodies, goblins, sleepers, orcs, mimics, mines, pits; public float bigChance; }
+    public struct Quest { public string name, note; public int rooms, loot, chests, bodies, mines, pits, powerStart, powerMax; public float bigChance, waveSeconds, asleepChance; public float[] foeWeight; }
     /// 재고 한 점. 등급과 흔들림은 주웠을 때 이미 정해져 있고, 감정해야 드러난다.
     public struct Stock { public byte kind, durability, grade, swing, askPct; public bool appraised, listed; }
 
@@ -75,7 +75,8 @@ public sealed class Ledger
             list[i] = new Quest
             {
                 name = r.S("name_ko"), note = r.S("note_ko"), rooms = r.I("rooms"), loot = r.I("floor_items"), chests = r.I("chests"), bodies = r.I("bodies"),
-                goblins = r.I("goblins"), sleepers = r.I("sleepers"), orcs = r.I("orcs"), mimics = r.I("mimics"), mines = r.I("traps"), pits = r.I("pits"),
+                powerStart = r.I("enemy_power_start"), powerMax = r.I("enemy_power_max"), waveSeconds = r.F("enemy_wave_sec"), asleepChance = r.F("goblin_asleep_pct") / 100f,
+                foeWeight = new[] { r.F("goblin_weight"), r.F("orc_weight"), r.F("mimic_weight") }, mines = r.I("traps"), pits = r.I("pits"),
                 bigChance = r.F("big_item_pct") / 100f,
             };
         }

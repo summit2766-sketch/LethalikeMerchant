@@ -61,6 +61,10 @@ public sealed class Loot : MonoBehaviour
     }
 
     public int grade, swing = 100;   // 등급과 값 흔들림. 주울 때 이미 정해져 있고 감정해야 드러난다
+    /// 사람마다 가장 최근에 만진 장물 하나. 고블린은 이 표시가 붙은 것만 주워 간다. (호스트만 안다)
+    public static readonly System.Collections.Generic.Dictionary<ulong, int> Recent = new System.Collections.Generic.Dictionary<ulong, int>();
+    public bool handled { get { return Recent.ContainsValue(id); } set { if (value) Recent[ulong.MaxValue] = id; } }
+    public Monster thief;            // 지금 이걸 들고 달아나는 고블린 (호스트만 안다)
     public bool known;               // 값을 알아보는 용병이 한 번 쥐었다. 상점에 감정된 채로 들어온다
     public int id, kind, durability, slot;
     public St state;
@@ -95,14 +99,17 @@ public sealed class Loot : MonoBehaviour
 
     public void Hold(ulong who, int toSlot)
     {
-        state = St.Held; holder = lastHolder = who; slot = toSlot;
+        state = St.Held; holder = lastHolder = who; slot = toSlot; Recent[who] = id; thief = null;
         body.isKinematic = true; hit.enabled = false;
         Sfx.Play(Sfx.Pick, transform.position, 0.6f);
     }
 
+    /// 고블린이 집어 든다. 사람이 든 것과 달리 바닥에 있는 것으로 치고, 위치만 고블린을 따라간다.
+    public void Seize(Monster by) { thief = by; body.isKinematic = true; hit.enabled = false; Sfx.Play(Sfx.Pick, transform.position, 0.8f, 1.4f); }
+
     public void Release(Vector3 pos, Vector3 velocity)
     {
-        state = St.World;
+        state = St.World; thief = null;
         transform.position = pos; netPos = pos;
         hit.enabled = true;
         body.isKinematic = !Net.IsHost;
@@ -151,6 +158,7 @@ public sealed class Loot : MonoBehaviour
             return;
         }
         Show(true);
+        if (thief) transform.SetPositionAndRotation(thief.transform.TransformPoint(0f, thief.Info.height * 0.6f, 0.35f + Info.size.z / 2f), thief.transform.rotation);
         if (Net.IsHost) return;
         float k = 1f - Mathf.Exp(-18f * Time.deltaTime);
         transform.SetPositionAndRotation(Vector3.Lerp(transform.position, netPos, k), Quaternion.Slerp(transform.rotation, netRot, k));

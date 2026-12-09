@@ -142,11 +142,10 @@ public static class Setup
         g.Request(new Req(Req.Hire, Ledger.DefaultRace * 10)); g.Request(new Req(Req.Quest, quest)); g.Request(new Req(Req.Depart));
         var q = Ledger.Quests[quest];
         if (g.phase != Phase.Dungeon) { Fail("출발 실패: " + g.ledger.notice); return false; }
-        int foes = q.goblins + q.orcs + q.sleepers + q.mimics;
         log.Add("출발(" + q.name + "): 방 " + World.PatrolPoints.Count + ", 문 " + World.Doors.Count + ", 상자 " + World.Chests.Count + ", 함정 " + World.Mines.Count +
                 ", 장물 " + g.loot.Count + ", 적 " + g.monsters.Count);
         if (World.PatrolPoints.Count < q.rooms - 1) { Fail("방 수가 의뢰보다 많이 모자람"); return false; }
-        if (g.loot.Count != q.loot || g.monsters.Count != foes || World.Chests.Count != q.chests + q.bodies || World.Mines.Count != q.mines) { int bodyCount = 0; foreach (var c in World.Chests) if (c.body) bodyCount++; log.Add("지도 " + World.Ascii); Fail("장물·적·상자·함정 수가 의뢰와 다름 (시체 " + bodyCount + ", 상자 자리 " + World.ChestSpots.Count + ")"); return false; }
+        if (g.loot.Count != q.loot || g.FoePower() > q.powerStart || g.FoePower() < q.powerStart - 2 || World.Chests.Count != q.chests + q.bodies || World.Mines.Count != q.mines) { int bodyCount = 0; foreach (var c in World.Chests) if (c.body) bodyCount++; log.Add("지도 " + World.Ascii); Fail("장물·적·상자·함정 수가 의뢰와 다름 (시체 " + bodyCount + ", 상자 자리 " + World.ChestSpots.Count + ")"); return false; }
         int blocked = 0;
         foreach (var p in World.PatrolPoints) if (!Reachable(p)) blocked++;
         foreach (var item in g.loot.Values) if (!Reachable(item.transform.position)) blocked++;
@@ -279,7 +278,8 @@ public static class Setup
                 // 미믹
                 Monster mimic = null;
                 foreach (var f in g.monsters.Values) if (f.type == Monster.Mimic) mimic = f;
-                if (!mimic) { Fail("미믹이 없음"); return; }
+                // 적 구성은 매번 달라서 미믹이 안 뽑혔을 수 있다. 그때는 점검용으로 하나 놓는다.
+                if (!mimic) mimic = g.monsters[96] = Monster.Create(96, Monster.Mimic, World.PatrolPoints[World.PatrolPoints.Count - 1] + new Vector3(1.5f, 0, 1.5f), 0, true);
                 int hp = me.hp;
                 me.Teleport(mimic.transform.position + mimic.transform.forward * 1.2f + Vector3.up * 0.1f);
                 g.Request(new Req(Req.Chest, 1000 + mimic.id));
@@ -647,6 +647,7 @@ public static class Setup
         return names == "" ? "없음" : names;
     }
     private static World.Hide closetHide, loftHide, benchHide; private static Monster hunter; private static int hpWas;
+    private static Monster robber; private static Loot bait; private static Vector3 baitAt;
 
     private static void HideTick(Game g)
     {
@@ -674,11 +675,11 @@ public static class Setup
                 var q = Quaternion.Euler(0, closetHide.spot.yaw, 0);
                 me.Teleport(closetHide.spot.pos + q * new Vector3(1.2f, 0.1f, 2.6f));
                 hunter = g.monsters[98] = Monster.Create(98, Monster.Goblin, closetHide.spot.pos + q * new Vector3(-0.6f, 0, 4.2f), closetHide.spot.yaw + 180f, false);
-                hunter.thaw = true;
+                hunter.thaw = true; hunter.Hate(me, 999f);   // 고블린은 빈손인 사람을 안 쫓으므로 화가 난 상태로 둔다
                 step++; break;
             }
             case 2:
-                if (Until(hunter.state == Monster.S.Chase || hunter.state == Monster.S.Windup, 5, "적이 알아채기")) return;
+                if (Until(hunter.state == Monster.S.Chase || hunter.state == Monster.S.Windup, 5, "적이 알아채기 (상태 " + hunter.state + ", 거리 " + Vector3.Distance(hunter.transform.position, me.transform.position).ToString("F1") + ")")) return;
                 me.Teleport(World.YardSpawn); me.selected = 1;   // 시야를 끊는다
                 step++; break;
             case 3:
@@ -769,6 +770,41 @@ public static class Setup
                 if (Wait(0.5)) return;
                 if (!me.prone || !me.Hidden) { NetFail("평상 밑에서 일어서짐"); return; }
                 log.Add("엎드려 평상 밑으로 기어 들어가니 은신됨. 밑에서는 못 일어남");
+                // 고블린 도둑: 빈손인 사람은 내버려 두고, 떨어진 장물을 주워 달아나고, 밀치면 떨어뜨린다.
+                Merc.ForceProne = 0; Merc.ForceCrouch = true;
+                foreach (var f in g.monsters.Values) if (f.id != 97) f.thaw = false;
+                {
+                    Vector3 room = World.PatrolPoints[0]; float far = 0f;
+                    foreach (var pt in World.PatrolPoints) { float d = Vector3.Distance(pt, World.Entrance); if (d > far) { far = d; room = pt; } }
+                    me.Teleport(room + new Vector3(-1.5f, 0.1f, 0)); me.selected = 1;
+                    robber = g.monsters[97] = Monster.Create(97, Monster.Goblin, room + new Vector3(1.5f, 0, 0), 270f, false);
+                    robber.thaw = true; baitAt = room + new Vector3(0, 0.3f, 1.2f);
+                }
+                step++; break;
+            case 16:
+                if (Wait(2.0)) return;
+                Merc.ForceProne = -1; Merc.ForceCrouch = false;
+                if (robber.state == Monster.S.Chase || robber.state == Monster.S.Windup) { NetFail("고블린이 빈손으로 웅크린 사람에게 덤빔 (상태 " + robber.state + ")"); return; }
+                log.Add("고블린은 빈손으로 웅크린 사람을 내버려 둠 (상태 " + robber.state + ")");
+                robber.transform.rotation = Quaternion.LookRotation(me.transform.position - robber.transform.position);
+                robber.Hate(me, 999f);
+                bait = g.SpawnLoot(Loot.Ring, baitAt, Vector3.zero); bait.handled = true;
+                robber.Alarm(baitAt);   // 방 가운데 기둥에 시야가 막혀도 소리를 듣고 오게 한다
+                step++; break;
+            case 17:
+                if (Until(robber.HasPrize, 20, "고블린이 떨어진 장물 줍기 (상태 " + robber.state + ", 거리 " + Vector3.Distance(robber.transform.position, baitAt).ToString("F1") + ")")) return;
+                log.Add("고블린이 떨어진 장물을 주움");
+                step++; break;
+            case 18:
+                if (Until(Vector3.Distance(bait.transform.position, baitAt) > 4f || robber.state == Monster.S.Sleep, 15, "고블린이 장물 들고 달아나기 (상태 " + robber.state + ")")) return;
+                log.Add("고블린이 장물을 들고 " + Vector3.Distance(bait.transform.position, baitAt).ToString("F1") + "m 달아남 (상태 " + robber.state + ")");
+                if (robber.HasPrize)
+                {
+                    robber.Knock(Vector3.forward, me);
+                    if (robber.HasPrize || bait.thief || bait.state != Loot.St.World) { NetFail("밀쳤는데 고블린이 장물을 안 떨어뜨림"); return; }
+                    log.Add("밀치니 고블린이 장물을 떨어뜨림");
+                }
+                else if (bait.thief) { NetFail("고블린이 내려놓은 장물이 풀리지 않음"); return; }
                 step = 0; NetFinish(0); break;
         }
     }

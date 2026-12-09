@@ -1,3 +1,3 @@
-﻿id,name_ko,note_ko,rooms,floor_items,chests,bodies,goblins,sleepers,orcs,mimics,traps,pits,big_item_pct
-quest_outer,굴 외곽 회수,방 9칸 · 고블린 몇 마리 · 함정 적음,9,10,3,5,2,1,0,0,3,1,25
-quest_deep,깊은 굴 회수,방 13칸 · 오크가 돈다 · 함정 많음 · 상자가 수상하다,13,16,5,8,3,2,1,1,6,2,45
+﻿id,name_ko,note_ko,rooms,floor_items,chests,bodies,enemy_power_start,enemy_power_max,enemy_wave_sec,goblin_weight,orc_weight,mimic_weight,goblin_asleep_pct,traps,pits,big_item_pct
+quest_outer,굴 외곽 회수,방 9칸 · 고블린 몇 마리 · 함정 적음,9,10,3,5,3,6,100,100,0,0,35,3,1,25
+quest_deep,깊은 굴 회수,방 13칸 · 오크가 돈다 · 함정 많음 · 상자가 수상하다,13,16,5,8,9,14,75,60,25,15,35,6,2,45

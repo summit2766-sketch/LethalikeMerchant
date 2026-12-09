@@ -7,7 +7,7 @@ using UnityEngine.AI;
 public sealed class Monster : MonoBehaviour
 {
     public const int Layer = 10, Goblin = 0, Orc = 1, Mimic = 2;
-    public enum S : byte { Sleep, Patrol, Investigate, Chase, Windup, Recover, Dead }
+    public enum S : byte { Sleep, Patrol, Investigate, Chase, Windup, Recover, Dead, Fetch, Flee }   // Fetch: 떨어진 장물을 주우러 간다, Flee: 들고 달아난다
 
     public struct Kind
     {
@@ -17,6 +17,7 @@ public sealed class Monster : MonoBehaviour
         public float shove;   // 밀치기에 밀려나는 거리. 0이면 버틴다
         public float punch;   // 때렸을 때 사람이 날아가는 세기
         public float voice;   // 목소리 높낮이
+        public int power, maxCount;   // 배치할 때 드는 위험도와 한 던전에 나올 수 있는 최대 마릿수
     }
 
     /// 종류별 수치. Resources/Data/monster.csv에서 읽는다. 순서는 위의 Goblin, Orc, Mimic과 같다.
@@ -29,7 +30,7 @@ public sealed class Monster : MonoBehaviour
         {
             name = r.S("name_ko"), hp = r.I("hp"), damage = r.I("damage"), patrolSpeed = r.F("patrol_speed_mps"), chaseSpeed = r.F("chase_speed_mps"),
             windup = r.F("windup_sec"), recover = r.F("recover_sec"), height = r.F("height_m"), width = r.F("width_m"),
-            bash = r.F("door_bash_sec"), shove = r.F("shove_m"), punch = r.F("punch_mps"), voice = r.F("voice_pitch"),
+            bash = r.F("door_bash_sec"), shove = r.F("shove_m"), punch = r.F("punch_mps"), voice = r.F("voice_pitch"), power = Mathf.Max(1, r.I("power_cost")), maxCount = r.I("max_count"),
         };
     }
 
@@ -126,9 +127,42 @@ public sealed class Monster : MonoBehaviour
         return true;
     }
 
+    // 고블린은 도둑이다. 빈손(횃불은 괜찮다)으로 웅크리거나 엎드린 사람만 봐준다. 사람이 가장 최근에 만진 장물이 눈에 띄면 주워서 던전 가장 깊은 방으로 가져간다.
+    public static readonly float LootSight = Data.F("monster.goblin_loot_sight_m"), GrudgeSeconds = Data.F("monster.goblin_grudge_sec");
+    private Loot want, prize; private Merc grudge; private float grudgeUntil;
+    public bool HasPrize => prize;
+
+    /// 이 사람을 쫓을 마음이 있는가.
+    private bool Wants(Merc m) { return type != Goblin || m.Carrying || !(m.crouch || m.prone) || (m == grudge && Time.time < grudgeUntil); }
+    /// 빈손이어도 한동안 덤비게 만든다. 맞았을 때, 그리고 자동 점검에서 쓴다.
+    public void Hate(Merc m, float seconds) { grudge = m; grudgeUntil = Time.time + seconds; }
+
+    private void DropPrize(Vector3 velocity)
+    {
+        if (!prize) return;
+        prize.Release(transform.position + Vector3.up * Info.height * 0.6f + transform.forward * 0.4f, velocity);
+        prize = null;
+    }
+
+    /// 눈에 띈, 사람이 가장 최근에 만진 장물. 짐마차에 실린 것은 건드리지 않는다.
+    private Loot SpotDropped()
+    {
+        var eye = transform.position + Vector3.up * Info.height * 0.9f;
+        Loot best = null; float bestDist = LootSight;
+        foreach (var l in Game.I.loot.Values)
+        {
+            if (l.state != Loot.St.World || !l.handled || l.thief || World.Wagon.Contains(l.transform.position)) continue;
+            float d = Vector3.Distance(l.transform.position, transform.position);
+            if (d >= bestDist || Physics.Linecast(eye, l.transform.position + Vector3.up * 0.15f, World.SolidMask, QueryTriggerInteraction.Ignore)) continue;
+            best = l; bestDist = d;
+        }
+        return best;
+    }
+
     private void Wake(Merc by)
     {
         if (state != S.Sleep) return;
+        if (by && !Wants(by)) { state = S.Patrol; if (agent && agent.isOnNavMesh) { agent.isStopped = false; NextPatrol(); } return; }   // 봐주는 사람이면 깨기만 하고 돌아다닌다
         state = S.Chase; target = by; lost = 0f;
         clue = by ? by.transform.position : transform.position;
     }
@@ -147,6 +181,9 @@ public sealed class Monster : MonoBehaviour
     {
         if (state == S.Dead) return;
         hp -= damage; flinch = 0.35f;
+        if (by) Hate(by, GrudgeSeconds);
+        DropPrize(Vector3.up * 2f);
+        if (state == S.Fetch || state == S.Flee) { state = S.Investigate; timer = 1f; clue = transform.position; }
         if (hp <= 0)
         {
             state = S.Dead; hit.enabled = false; bashing = false;
@@ -161,7 +198,7 @@ public sealed class Monster : MonoBehaviour
     /// 큰 소리가 난 곳으로 몰려간다. 자던 놈도 깬다. 상자인 척하는 놈은 꿈쩍도 안 한다.
     public void Alarm(Vector3 at)
     {
-        if (type == Mimic || state == S.Dead || state == S.Chase || state == S.Windup || state == S.Recover) return;
+        if (type == Mimic || state == S.Dead || state == S.Chase || state == S.Windup || state == S.Recover || state == S.Fetch || state == S.Flee) return;
         if (agent && agent.isOnNavMesh) agent.isStopped = false;
         clue = at; state = S.Investigate; timer = 6f;
     }
@@ -170,6 +207,7 @@ public sealed class Monster : MonoBehaviour
     {
         if (state == S.Dead) return;
         if (state == S.Sleep) Wake(by);
+        if (prize) { DropPrize(dir.normalized * 3f + Vector3.up * 2f); state = S.Investigate; timer = 2f; clue = transform.position; }   // 밀치면 훔친 것을 떨어뜨린다
         if (Info.shove <= 0f) { flinch = 0.15f; return; }
         dir.y = 0f;
         if (agent && agent.isOnNavMesh) agent.Move(dir.normalized * Info.shove);
@@ -266,10 +304,11 @@ public sealed class Monster : MonoBehaviour
             return;
         }
 
+        bool thief = state == S.Fetch || state == S.Flee;
         Merc seen = null; float seenDist = float.MaxValue;
-        foreach (var m in Game.I.mercs.Values)
+        if (!thief) foreach (var m in Game.I.mercs.Values)
         {
-            if (!m.alive || (m == shun && Time.time < shunUntil)) continue;
+            if (!m.alive || (m == shun && Time.time < shunUntil) || !Wants(m)) continue;
             float range = Hunting ? SeeChasing : m.torchLit ? SeeTorch : m.crouch || m.prone ? SeeCrouched : SeeDark;
             if (Sees(m, range, Hunting, out float d) && d < seenDist) { seen = m; seenDist = d; }
         }
@@ -283,7 +322,13 @@ public sealed class Monster : MonoBehaviour
             lost += dt;
             if (lost > GiveUpSeconds || !target || !target.alive) { state = S.Investigate; timer = 3f; }
         }
-        if (!Hunting)
+        // 고블린: 돌아다니든 쫓든, 표시된 장물이 보이면 사람은 내버려 두고 그쪽으로 간다.
+        if (type == Goblin && !prize && (state == S.Patrol || state == S.Chase || state == S.Investigate))
+        {
+            var dropped = SpotDropped();
+            if (dropped) { want = dropped; state = S.Fetch; thief = true; target = null; }
+        }
+        if (!Hunting && !thief)
             foreach (var m in Game.I.mercs.Values)
             {
                 float r = !m.alive ? 0f : m.noise == 2 ? HearSprint : m.noise == 1 ? HearWalk : 0f;
@@ -356,6 +401,32 @@ public sealed class Monster : MonoBehaviour
                 agent.isStopped = true;
                 timer -= dt;
                 if (timer <= 0f) { state = S.Chase; lost = 0f; }
+                break;
+            case S.Fetch:
+                // 누가 먼저 집었거나 없어졌으면 그만둔다.
+                if (!want || want.state != Loot.St.World || want.thief) { want = null; state = S.Investigate; timer = 2f; clue = transform.position; break; }
+                agent.isStopped = false; agent.speed = k.chaseSpeed;
+                agent.SetDestination(want.transform.position);
+                var gap = want.transform.position - transform.position; gap.y = 0f;
+                if (gap.magnitude < 1.1f)
+                {
+                    prize = want; want = null; prize.Seize(this);
+                    // 던전 가장 깊은 방(입구에서 가장 먼 방)으로 가져간다.
+                    Vector3 den = transform.position; float far = -1f;
+                    foreach (var p in World.PatrolPoints) { float d = Vector3.Distance(p, World.Entrance); if (d > far) { far = d; den = p; } }
+                    clue = den; state = S.Flee;
+                    agent.SetDestination(den);
+                }
+                break;
+            case S.Flee:
+                if (!prize) { state = S.Patrol; NextPatrol(); break; }
+                agent.isStopped = false; agent.speed = k.chaseSpeed;
+                if (!agent.pathPending && agent.remainingDistance < 1f)
+                {
+                    // 다 왔다. 훔친 것을 내려놓고 그 옆에서 잔다.
+                    DropPrize(Vector3.zero);
+                    state = S.Sleep; agent.isStopped = true;
+                }
                 break;
         }
     }

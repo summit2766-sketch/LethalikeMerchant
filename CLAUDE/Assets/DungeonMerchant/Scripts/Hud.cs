@@ -217,7 +217,7 @@ public sealed class Hud : MonoBehaviour
             WorldText(cam, World.WagonPos + Vector3.up * 2.6f, "짐마차 · " + cargo + "점 · " + load, 25f, scale);
             foreach (var f in g.monsters.Values)
             {
-                string mark = f.state == Monster.S.Investigate ? "?" : f.state >= Monster.S.Chase && f.state != Monster.S.Dead ? "!" : null;
+                string mark = f.state == Monster.S.Investigate ? "?" : f.state >= Monster.S.Chase && f.state <= Monster.S.Recover ? "!" : null;
                 if (mark != null && !Physics.Linecast(cam.transform.position, f.Head, World.SolidMask)) WorldText(cam, f.Head, mark, 30f, scale);
             }
         }

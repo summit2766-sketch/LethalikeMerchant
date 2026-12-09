@@ -16,7 +16,7 @@ public class Fx : MonoBehaviour
     {
         var shader = Resources.Load<Shader>("Fx");
         if (shader && shader.isSupported) mat = new Material(shader);
-        GetComponent<Camera>().allowHDR = true;   // 불꽃이 화면 밝기 한도를 넘어야 번져 보인다
+        GetComponent<Camera>().allowHDR = false;  // 한도를 넘겨 계산하면 햇빛 받은 마을 전체가 번져서 하얗게 날아간다
     }
 
     private void OnRenderImage(RenderTexture src, RenderTexture dst)
