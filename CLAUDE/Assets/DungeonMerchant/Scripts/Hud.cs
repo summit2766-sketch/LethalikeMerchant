@@ -152,18 +152,19 @@ public sealed class Hud : MonoBehaviour
     private void Belt(Game g, Merc me)
     {
         const float size = 74f, gap = 6f;
-        float x0 = W / 2 - (size * 4 + gap * 3) / 2, y = H - size - 14;
+        float x0 = W / 2 - (size * 5 + gap * 4) / 2, y = H - size - 14;
         bool both = me.twoHanded >= 0;
-        for (int i = 0; i < Merc.Slots; i++)
+        for (int n = 0; n < Merc.BeltOrder.Length; n++)
         {
-            var r = new Rect(x0 + i * (size + gap), y, size, size);
+            int i = Merc.BeltOrder[n];
+            var r = new Rect(x0 + n * (size + gap), y, size, size);
             bool on = !both && me.selected == i;
             Fill(r, on ? new Color(0.85f, 0.70f, 0.30f, 0.85f) : new Color(0, 0, 0, 0.6f));
             Fill(new Rect(r.x + 3, r.y + 3, size - 6, size - 6), new Color(0.12f, 0.12f, 0.12f, 0.9f));
-            string text = i == 0 ? "횃불" : "";
-            if (i > 0 && g.loot.TryGetValue(me.slots[i], out var item))
+            string text = i == 0 ? "횃불" : i == Merc.RodSlot ? "다우징\n로드" : "";
+            if (i > 0 && i < Merc.Slots && g.loot.TryGetValue(me.slots[i], out var item))
                 text = item.Info.name + Wear(item.Info, item.durability, "\n") + PriceTag(me, item, "\n");
-            GUI.Label(new Rect(r.x + 6, r.y + 4, 20, 20), (i + 1).ToString(), small);
+            GUI.Label(new Rect(r.x + 6, r.y + 4, 20, 20), (n + 1).ToString(), small);
             var c = new GUIStyle(small) { alignment = TextAnchor.MiddleCenter };
             GUI.Label(new Rect(r.x + 4, r.y + 14, size - 8, size - 18), text, c);
         }
@@ -232,7 +233,7 @@ public sealed class Hud : MonoBehaviour
 
     private void Paused(Game g)
     {
-        var box = new Rect(W / 2 - 160, H / 2 - 110, 320, 220);
+        var box = new Rect(W / 2 - 230, H / 2 - 270, 460, 540);
         Fill(box, new Color(0, 0, 0, 0.75f));
         GUILayout.BeginArea(new Rect(box.x + 20, box.y + 16, box.width - 40, box.height - 32));
         GUILayout.Label("잠시 멈춤", title);
@@ -241,6 +242,17 @@ public sealed class Hud : MonoBehaviour
         if (GUILayout.Button("계속", button, GUILayout.Height(38))) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
         GUILayout.Space(6);
         if (GUILayout.Button(Net.Mode == NetMode.Client ? "방 나가기" : "끝내고 메뉴로", button, GUILayout.Height(38))) g.EndSession(null);
+        GUILayout.Space(14);
+        GUILayout.Label("화면 밝기  " + Mathf.RoundToInt(Options.Brightness * 100) + "%", small);
+        float bright = GUILayout.HorizontalSlider(Options.Brightness, 0.6f, 1.8f);
+        if (!Mathf.Approximately(bright, Options.Brightness)) Options.Brightness = bright;
+        GUILayout.Space(6);
+        GUILayout.Label("소리 크기  " + Mathf.RoundToInt(Options.Volume * 100) + "%", small);
+        float loud = GUILayout.HorizontalSlider(Options.Volume, 0f, 1f);
+        if (!Mathf.Approximately(loud, Options.Volume)) Options.Volume = loud;
+        GUILayout.Space(14);
+        GUILayout.Label("조작법", small);
+        GUILayout.Label("W A S D  이동      Shift  달리기      Space  점프\nC  웅크리기 (누르는 동안)      Z  엎드리기 / 일어나기\nE  줍기 · 열기 · 시설 쓰기\n1  횃불      2  다우징 로드 (가까운 장물 쪽을 가리킨다)      3 4 5  장물 칸\n왼쪽 클릭  검 휘두르기      오른쪽 클릭  던지기      Q  내려놓기\nF  밀치기      Esc  이 메뉴", small);
         GUILayout.EndArea();
     }
 

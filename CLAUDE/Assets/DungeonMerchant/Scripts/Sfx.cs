@@ -60,14 +60,41 @@ public sealed class Sfx : MonoBehaviour
         heart = Clip("heart", 0.8f, (t, u) => Mathf.Sin(TAU * 58f * t) * (Mathf.Exp(-t * 28f) + 0.7f * Mathf.Exp(-Mathf.Abs(t - 0.24f) * 28f) * (t > 0.2f ? 1f : 0f)), 0.3f);
     }
 
+    // 소리 정리 규칙. 수치는 config.csv의 sound.* 값이다.
+    private static readonly float RangeScale = Data.F("sound.range_mult"), WallVolume = Data.F("sound.wall_volume_mult"), WallCutoff = Data.F("sound.wall_cutoff_hz"), SameGap = Data.F("sound.same_gap_sec");
+    private static readonly int MaxVoices = Data.I("sound.max_voices");
+    private static readonly System.Collections.Generic.Dictionary<AudioClip, float> lastPlayed = new System.Collections.Generic.Dictionary<AudioClip, float>();
+    private static readonly System.Collections.Generic.Dictionary<AudioClip, Vector3> lastPlace = new System.Collections.Generic.Dictionary<AudioClip, Vector3>();
+    private static readonly System.Collections.Generic.List<float> voices = new System.Collections.Generic.List<float>();
+    private static AnimationCurve falloff;
+
     public static void Play(AudioClip clip, Vector3 at, float volume = 1f, float pitch = 1f, float range = 24f)
     {
         if (!clip) return;
+        range *= RangeScale;
+        var me = Game.I ? Game.I.local : null;
+        bool muffled = false;
+        if (me && me.cam)
+        {
+            var ear = me.cam.transform.position;
+            float far = Vector3.Distance(ear, at);
+            if (far > range) return;   // 안 들릴 소리는 만들지 않는다
+            // 같은 소리가 거의 같은 때 가까운 자리에서 또 나면 겹쳐서 뭉개지므로 하나만 낸다.
+            if (lastPlayed.TryGetValue(clip, out float when) && Time.unscaledTime - when < SameGap && Vector3.Distance(lastPlace[clip], at) < 4f) return;
+            voices.RemoveAll(end => end < Time.unscaledTime);
+            if (voices.Count >= MaxVoices && far > 4f) return;   // 한꺼번에 나는 소리 수를 막는다. 바로 옆 소리는 살린다
+            muffled = far > 1.5f && Physics.Linecast(ear, at, World.SolidMask, QueryTriggerInteraction.Ignore);   // 벽이나 문 너머
+        }
+        lastPlayed[clip] = Time.unscaledTime; lastPlace[clip] = at;
+        voices.Add(Time.unscaledTime + clip.length / Mathf.Max(0.2f, pitch));
+        if (falloff == null) falloff = new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(0.08f, 1f), new Keyframe(0.25f, 0.45f), new Keyframe(0.5f, 0.16f), new Keyframe(0.75f, 0.05f), new Keyframe(1f, 0f));
+        if (muffled) volume *= WallVolume;
         var go = new GameObject("소리");
         go.transform.position = at;
         var a = go.AddComponent<AudioSource>();
         a.clip = clip; a.volume = volume; a.pitch = pitch * UnityEngine.Random.Range(0.94f, 1.06f);
-        a.spatialBlend = 1f; a.rolloffMode = AudioRolloffMode.Linear; a.minDistance = 1.5f; a.maxDistance = range; a.dopplerLevel = 0f;
+        a.spatialBlend = 1f; a.rolloffMode = AudioRolloffMode.Custom; a.SetCustomCurve(AudioSourceCurveType.CustomRolloff, falloff); a.maxDistance = range; a.dopplerLevel = 0f; a.spread = 20f;
+        if (muffled) go.AddComponent<AudioLowPassFilter>().cutoffFrequency = WallCutoff;
         a.Play();
         Destroy(go, clip.length / Mathf.Max(0.2f, pitch) + 0.2f);
     }
@@ -89,10 +116,12 @@ public sealed class Sfx : MonoBehaviour
 
     private void Update()
     {
+        // 창이 뒤에 있으면 소리를 끈다. 한 PC에서 창 두 개로 시험할 때 두 창의 소리가 겹치지 않게 한다.
+        AudioListener.volume = Application.isFocused ? Options.Volume : 0f;
         var g = Game.I;
         bool dungeon = g && g.local && g.InDungeon;
         float dt = Time.deltaTime;
-        droneSource.volume = Mathf.MoveTowards(droneSource.volume, dungeon ? 0.30f : 0f, dt * 0.4f);
+        droneSource.volume = Mathf.MoveTowards(droneSource.volume, dungeon ? 0.18f : 0f, dt * 0.4f);
         heartSource.volume = Mathf.MoveTowards(heartSource.volume, dungeon ? Danger * 0.9f : 0f, dt * 1.5f);
         heartSource.pitch = 1f + Danger * 0.7f;
         Danger = Mathf.MoveTowards(Danger, 0f, dt * 0.35f);
@@ -101,10 +130,10 @@ public sealed class Sfx : MonoBehaviour
             dripTimer -= dt;
             if (dripTimer <= 0f)
             {
-                // 어디선가 들리는 물방울과 웅얼거림. 실제 적의 소리와 헷갈리게 가끔만 낸다.
-                dripTimer = UnityEngine.Random.Range(3f, 9f);
+                // 어디선가 들리는 물방울. 적 소리와 헷갈리지 않게 웅얼거림은 진짜 적만 낸다.
+                dripTimer = UnityEngine.Random.Range(6f, 14f);
                 var at = g.local.transform.position + Quaternion.Euler(0, UnityEngine.Random.Range(0f, 360f), 0) * Vector3.forward * UnityEngine.Random.Range(5f, 12f);
-                Play(UnityEngine.Random.value < 0.85f ? Drip : Mutter, at, 0.5f, UnityEngine.Random.Range(0.8f, 1.2f));
+                Play(Drip, at, 0.35f, UnityEngine.Random.Range(0.8f, 1.2f));
             }
         }
         if (g && g.phase != Phase.Menu)

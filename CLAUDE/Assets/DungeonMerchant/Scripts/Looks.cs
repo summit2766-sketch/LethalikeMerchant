@@ -28,6 +28,7 @@ public class Fx : MonoBehaviour
         mat.SetFloat("_Grain", Grain); mat.SetFloat("_Saturation", Saturation);
         mat.SetFloat("_Exposure", dungeon ? ExposureDungeon : ExposureTown);
         mat.SetColor("_Tint", dungeon ? TintDungeon : TintTown);
+        mat.SetFloat("_Gamma", 1f / Options.Brightness);
 
         int w = src.width / 2, h = src.height / 2;
         for (int i = 0; i < levels.Length; i++)

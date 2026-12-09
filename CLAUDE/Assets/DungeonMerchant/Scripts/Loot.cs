@@ -107,6 +107,14 @@ public sealed class Loot : MonoBehaviour
     /// 고블린이 집어 든다. 사람이 든 것과 달리 바닥에 있는 것으로 치고, 위치만 고블린을 따라간다.
     public void Seize(Monster by) { thief = by; body.isKinematic = true; hit.enabled = false; Sfx.Play(Sfx.Pick, transform.position, 0.8f, 1.4f); }
 
+    /// 최근에 만진 장물 표시를 지운다. 고블린이 숨겨 두고 나면 다시 줍지 않게 한다.
+    public void Untag()
+    {
+        var owners = new System.Collections.Generic.List<ulong>();
+        foreach (var pair in Recent) if (pair.Value == id) owners.Add(pair.Key);
+        foreach (var who in owners) Recent.Remove(who);
+    }
+
     public void Release(Vector3 pos, Vector3 velocity)
     {
         state = St.World; thief = null;

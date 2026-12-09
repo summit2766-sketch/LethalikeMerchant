@@ -18,6 +18,8 @@ public static class Kit
     private static readonly Dictionary<string, string> sheets = new Dictionary<string, string>
     {
         { "sword_1handed", "knight_texture" }, { "shield_badge_color", "knight_texture" }, { "spellbook_closed", "mage_texture" },
+        { "shield_round", "knight_texture" }, { "shield_square_color", "knight_texture" }, { "shield_spikes_color", "knight_texture" }, { "sword_2handed_color", "knight_texture" },
+        { "axe_2handed", "barbarian_texture" }, { "crossbow_2handed", "rogue_texture" }, { "staff", "mage_texture" },
         { "mug_full", "barbarian_texture" }, { "axe_1handed", "barbarian_texture" }, { "dagger", "rogue_texture" },
     };
 

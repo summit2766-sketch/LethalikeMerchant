@@ -7,7 +7,7 @@ using UnityEngine.AI;
 public static class World
 {
     public const float Cell = 2.8f, RoomHeight = 4.2f, HallHeight = 2.5f, Wall = 0.3f;
-    public const int GW = 21, GD = 15;
+    public const int GW = 31, GD = 23;
     public const int SolidMask = (1 << 0) | (1 << Door.Layer);   // 몸과 시야를 막는 것
     public static readonly Vector3 TownSpawn = new Vector3(0, 0.1f, -5f);
     public static readonly Vector3 Entrance = new Vector3(300, 0, 0);
@@ -353,6 +353,15 @@ public static class World
 
     // ───────── 던전 생성 ─────────
 
+    /// 이번 던전의 칸 지도. 0 암반, 1 복도, 2 이상은 방 번호. 양피지 지도를 그릴 때 쓴다.
+    public static int[,] Grid;
+    /// 이 자리가 던전의 어느 칸인가. 던전 밖이면 false.
+    public static bool CellOf(Vector3 p, out int x, out int z)
+    {
+        x = Mathf.FloorToInt((p.x - Entrance.x) / Cell + 0.5f) + GW / 2; z = Mathf.FloorToInt((p.z - Entrance.z) / Cell);
+        return x >= 0 && z >= 0 && x < GW && z < GD;
+    }
+
     public static Vector3 CellCenter(int x, int z) { return Entrance + new Vector3((x - GW / 2) * Cell, 0, z * Cell + Cell / 2); }
 
     private static readonly Vector2Int[] Dirs = { new Vector2Int(1, 0), new Vector2Int(0, 1), new Vector2Int(-1, 0), new Vector2Int(0, -1) };   // 동 북 서 남
@@ -515,6 +524,7 @@ public static class World
         BuiltSeed = seed;
         var r = new System.Random(seed);
         var kind = new int[GW, GD];        // 0 암반, 1 복도, 2 이상은 방 번호
+        Grid = kind;
         var side = new bool[GW, GD];       // 없어도 길이 이어지는 샛길
         var hole = new bool[GW, GD];
         var portals = new HashSet<int>();
@@ -548,7 +558,17 @@ public static class World
             }
             for (int tries = 0; tries < 900 && rects.Count < rooms; tries++)
             {
-                int pi = rr.Next(rects.Count); var p = rects[pi];
+                // 방이 한쪽으로만 뻗지 않게, 후보 셋 가운데 방이 적은 쪽(입구 기준 왼쪽·오른쪽)에 있는 방에서 뻗는다.
+                int onLeft = 0, onRight = 0;
+                foreach (var have in rects) { if (have.center.x < cx) onLeft++; else onRight++; }
+                int pi = rr.Next(rects.Count);
+                for (int c = 0; c < 2; c++)
+                {
+                    int other = rr.Next(rects.Count);
+                    bool otherLeft = rects[other].center.x < cx, pickLeft = rects[pi].center.x < cx;
+                    if (otherLeft != pickLeft && otherLeft == (onLeft < onRight)) pi = other;
+                }
+                var p = rects[pi];
                 int w = rr.Next(2, cap), d = rr.Next(2, cap);
                 if (w * d < 6 && rr.Next(3) > 0) continue;   // 좁은 방은 드물게
                 int gap = rr.Next(6) == 0 ? 1 : 0, dir = rr.Next(4), x, z;
@@ -701,7 +721,7 @@ public static class World
                 if (Kit.Put(dungeon, "wall_doorway", edge + Vector3.up * RoomHeight / 2, new Vector3(Cell, RoomHeight, WallLook), Quaternion.Euler(0, alongX ? 0 : 90, 0), Kit.Fit.Stretch, 0, null, "_door"))
                     foreach (var piece in new[] { jambA, jambB, lintel }) piece.GetComponent<Renderer>().enabled = false;
                 bool hasDoor = r.Next(100) < Data.I("dungeon.door_pct"), startOpen = r.Next(100) < Data.I("dungeon.door_open_pct");
-                if (hasDoor && Doors.Count < 32) Doors.Add(Door.Create(dungeon, Doors.Count, edge, alongX ? 0 : 90, startOpen));
+                if (hasDoor && Doors.Count < 46) Doors.Add(Door.Create(dungeon, Doors.Count, edge, alongX ? 0 : 90, startOpen));
             }
             if (!hole[x, z] && z >= 2 && !HasPortal(cell)) plain.Add(cell);
 
@@ -799,9 +819,17 @@ public static class World
                 case 8: Rack(s, r); break; case 9: Sacks(s, r); break; default: Rubble(s, r); break;
             }
         }
+        // 방마다 켜진 벽 횃불을 0개 또는 1개 건다.
+        var lit = new HashSet<Vector3>();
+        for (int i = 0; i < rects.Count; i++)
+        {
+            if (r.Next(100) >= Data.I("dungeon.room_torch_pct")) continue;
+            var walls = slots.FindAll(s => slotRoom.TryGetValue(s.pos, out int room) && room == i);
+            if (walls.Count > 0) lit.Add(walls[r.Next(walls.Count)].pos);
+        }
         foreach (var s in slots)
         {
-            if (r.Next(100) < Data.I("dungeon.wall_torch_pct")) Sconce(s);
+            if (lit.Contains(s.pos)) Sconce(s);
             else if (r.Next(100) < Data.I("dungeon.wall_decor_pct")) WallDecor(s, r);
         }
         float perCell = Data.F("dungeon.clutter_per_cell");

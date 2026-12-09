@@ -10,7 +10,7 @@ Shader "Hidden/DM/Fx"
         #include "UnityCG.cginc"
         sampler2D _MainTex; float4 _MainTex_TexelSize;
         sampler2D _Bloom;
-        float _Threshold, _BloomPower, _Vignette, _Grain, _Exposure, _Saturation;
+        float _Threshold, _BloomPower, _Vignette, _Grain, _Exposure, _Saturation, _Gamma;
         float4 _Tint;
 
         half4 Blur(float2 uv, float spread)
@@ -41,7 +41,8 @@ Shader "Hidden/DM/Fx"
             c *= saturate(1.0 - _Vignette * dot(d, d) * 2.0);
             float n = frac(sin(dot(i.uv * _ScreenParams.xy + _Time.y * 61.0, float2(12.9898, 78.233))) * 43758.5453);
             c += (n - 0.5) * _Grain;
-            return half4(saturate(c), 1);
+            c = pow(saturate(c), _Gamma);   // 밝기 설정: 어두운 곳부터 들어 올린다
+            return half4(c, 1);
         }
         ENDCG
 

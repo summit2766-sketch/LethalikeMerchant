@@ -5,7 +5,10 @@ using UnityEngine;
 /// 자기 몸의 이동은 각자 계산하고, 체력·소지품·밀려남은 호스트가 정한다.
 public sealed class Merc : MonoBehaviour
 {
-    public const int Layer = 8, CorpseLayer = 12, Slots = 4;
+    public const int Layer = 8, CorpseLayer = 12, Slots = 4, RodSlot = 4;
+    /// 숫자 키 1~5가 고르는 것: 횃불, 다우징 로드, 장물 칸 셋. selected에는 이 값이 들어간다.
+    public static readonly int[] BeltOrder = { 0, RodSlot, 1, 2, 3 };
+    public static readonly float RodTremble = Data.F("rod.tremble_m");
     // 몸과 빛의 수치는 모두 Resources/Data/config.csv의 player.* 와 light.* 값이다. 인간 기준이고, 던전에서는 종족·성급 배율이 곱해진다.
     public static readonly float WalkSpeed = Data.F("player.walk_speed_mps"), SprintSpeed = Data.F("player.sprint_speed_mps"), CrouchSpeed = Data.F("player.crouch_speed_mps"), ProneSpeed = Data.F("player.prone_speed_mps");
     public static readonly float StandHeight = Data.F("player.stand_height_m"), CrouchHeight = Data.F("player.crouch_height_m"), ProneHeight = Data.F("player.prone_height_m");
@@ -13,9 +16,9 @@ public sealed class Merc : MonoBehaviour
     public static readonly float Reach = Data.F("player.reach_m"), ShoveCooldown = Data.F("player.shove_cooldown_sec"), CarrySlow = Data.F("player.carry_slow_kg"), TwoHandSpeed = Data.F("player.two_hand_speed_mult");
     public static readonly float StaminaRecover = Data.F("player.stamina_recover_per_sec"), StaminaDelay = Data.F("player.stamina_recover_delay_sec");
     public static readonly int TownHp = Data.I("player.town_hp");
-    // 밝기. 횃불을 넣으면 DarkSight 거리 안쪽 윤곽만 겨우 보이고 그 너머는 안개에 묻힌다.
+    // 밝기. 횃불을 넣으면 눈이 어둠에 익어 던전 전체가 어슴푸레하게 보인다. 거리 제한은 없다.
     public static readonly float TorchRange = Data.F("light.torch_range_m"), TorchPower = Data.F("light.torch_power"), TorchFog = Data.F("light.torch_fog");
-    public static readonly float DarkSight = Data.F("light.dark_sight_m"), DarkPower = Data.F("light.dark_power"), DarkFog = Data.F("light.dark_fog"), AdaptSeconds = Data.F("light.adapt_sec");
+    public static readonly float DarkPower = Data.F("light.dark_power"), AdaptSeconds = Data.F("light.adapt_sec");
     public static readonly Color[] SeatColors = { Data.C("player.color_p1_hex"), Data.C("player.color_p2_hex"), Data.C("player.color_p3_hex"), Data.C("player.color_p4_hex") };
     private float fogNow = 0.095f;
     private float airborne; private bool lay;   // 바로 전까지 엎드려 있었는지
@@ -56,7 +59,7 @@ public sealed class Merc : MonoBehaviour
 
     public Camera cam;
     public Loot aimLoot; public Interactable aimThing;
-    private CharacterController cc; private Light torch, nightEye; private GameObject torchProp, torchFire, corpse, dust; private Puppet puppet;
+    private CharacterController cc; private Light torch; private GameObject torchProp, torchFire, corpse, dust, rod; private Puppet puppet;
     private float fall, launch, sinceSprint, adapt, bobPhase, bobAmount, pace, landDip, torchSeed, shake, shoveWait, pushTime = -9f, deadTime;
     private bool exhausted, wasGrounded = true; private int lastBeat;
     private Vector3 lastPos, handBob, knock;
@@ -95,9 +98,20 @@ public sealed class Merc : MonoBehaviour
             tip.GetComponent<Renderer>().sharedMaterial = Flame.Ember; tip.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             m.torchFire = Flame.Sparks(eye.transform, m.torchProp.transform.TransformPoint(0f, 0.62f, 0f), 0.07f).gameObject;   // 막대가 길쭉하게 늘려져 있어 막대 밑에 달면 불꽃도 늘어난다
             eye.AddComponent<Fx>();
+            // 다우징 로드: Y자 나뭇가지. 가장 가까운 장물 쪽으로 끝이 돌아간다.
+            m.rod = new GameObject("다우징 로드");
+            m.rod.transform.SetParent(eye.transform, false);
+            var wood = new Color(0.80f, 0.66f, 0.42f);   // 어둠 속에서도 보이게 밝은 나무색
+            var parts = new[]
+            {
+                World.Box(m.rod.transform, "줄기", m.rod.transform.TransformPoint(0, 0, 0.17f), new Vector3(0.022f, 0.022f, 0.26f), wood, false),
+                World.Box(m.rod.transform, "가지", m.rod.transform.TransformPoint(-0.07f, 0, -0.06f), new Vector3(0.02f, 0.02f, 0.24f), wood, false),
+                World.Box(m.rod.transform, "가지", m.rod.transform.TransformPoint(0.07f, 0, -0.06f), new Vector3(0.02f, 0.02f, 0.24f), wood, false),
+            };
+            parts[1].transform.localRotation = Quaternion.Euler(0, -35f, 0); parts[2].transform.localRotation = Quaternion.Euler(0, 35f, 0);
+            foreach (var part in parts) part.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            m.rod.SetActive(false);
             m.dust = Flame.Dust(go.transform);
-            // 횃불을 넣었을 때 가까운 윤곽만 겨우 보이게 하는 약한 빛. 멀수록 어둡다.
-            m.nightEye = NewLight(eye.transform, Vector3.zero, new Color(0.55f, 0.65f, 0.85f), DarkSight, 0f, false);
         }
         else
         {
@@ -203,7 +217,7 @@ public sealed class Merc : MonoBehaviour
 
     public Vector3 HandPos(bool both)
     {
-        if (isLocal && alive) return cam.transform.TransformPoint((both ? new Vector3(0f, -0.45f, 0.8f) : new Vector3(0.32f, -0.28f, 0.6f)) + handBob * (both ? 1.6f : 1f));
+        if (isLocal && alive) return cam.transform.TransformPoint((both ? new Vector3(0f, -0.62f, 1.05f) : new Vector3(0.36f, -0.34f, 0.7f)) + handBob * (both ? 1.6f : 1f));
         return transform.TransformPoint(both ? new Vector3(0f, 1.05f * Tall, 0.6f) : new Vector3(0.3f, 1.15f * Tall, 0.45f));
     }
 
@@ -403,7 +417,7 @@ public sealed class Merc : MonoBehaviour
     {
         var g = Game.I;
         if (twoHanded < 0)
-            for (int i = 0; i < Slots; i++) if (Input.GetKeyDown(KeyCode.Alpha1 + i)) selected = i;
+            for (int i = 0; i < BeltOrder.Length; i++) if (Input.GetKeyDown(KeyCode.Alpha1 + i)) selected = BeltOrder[i];
 
         if (Input.GetKeyDown(KeyCode.E))
         {
@@ -416,7 +430,7 @@ public sealed class Merc : MonoBehaviour
         }
 
         var origin = cam.transform.position; var fwd = cam.transform.forward;
-        int held = twoHanded >= 0 ? twoHanded : selected > 0 ? slots[selected] : -1;
+        int held = twoHanded >= 0 ? twoHanded : selected > 0 && selected < Slots ? slots[selected] : -1;
         bool drop = Input.GetKeyDown(KeyCode.Q), toss = Input.GetMouseButtonDown(1);
         if (held >= 0 && (drop || toss))
         {
@@ -444,10 +458,10 @@ public sealed class Merc : MonoBehaviour
     private void Lighting(bool dungeon)
     {
         Game.I.sun.enabled = !dungeon;
-        RenderSettings.ambientLight = dungeon ? new Color(0.008f, 0.008f, 0.012f) : new Color(0.55f, 0.55f, 0.50f);
+        RenderSettings.ambientLight = dungeon ? new Color(0.008f, 0.008f, 0.012f) + new Color(0.55f, 0.65f, 0.85f) * (DarkPower * adapt) : new Color(0.55f, 0.55f, 0.50f);
         cam.backgroundColor = dungeon ? new Color(0.004f, 0.005f, 0.008f) : new Color(0.55f, 0.70f, 0.85f);
         RenderSettings.fog = dungeon;
-        fogNow = Mathf.MoveTowards(fogNow, torchLit ? TorchFog : DarkFog, Time.deltaTime * 0.5f);
+        fogNow = TorchFog;
         RenderSettings.fogMode = FogMode.Exponential; RenderSettings.fogDensity = fogNow; RenderSettings.fogColor = new Color(0.004f, 0.005f, 0.008f);
         torch.enabled = torchLit;
         torch.intensity = Flicker();
@@ -456,11 +470,30 @@ public sealed class Merc : MonoBehaviour
         if (dust && dust.activeSelf != (dungeon && torchLit)) dust.SetActive(dungeon && torchLit);
         torchProp.transform.localPosition = new Vector3(-0.32f, -0.22f, 0.5f) + handBob;
         torchFire.transform.position = torchProp.transform.TransformPoint(0f, 0.62f, 0f);
+        // 다우징 로드를 들고 있으면 가장 가까운 장물 쪽을 가리킨다. 가까울수록 떤다. 짐마차에 실은 것은 치지 않는다.
+        bool dowsing = dungeon && alive && selected == RodSlot && twoHanded < 0;
+        if (rod.activeSelf != dowsing) rod.SetActive(dowsing);
+        if (dowsing)
+        {
+            rod.transform.localPosition = new Vector3(0.05f, -0.26f, 0.55f) + handBob;
+            Loot near = null; float best = float.MaxValue;
+            foreach (var l in Game.I.loot.Values)
+            {
+                if (l.state != Loot.St.World || World.Wagon.Contains(l.transform.position)) continue;
+                float d = Vector3.Distance(l.transform.position, rod.transform.position);
+                if (d < best) { best = d; near = l; }
+            }
+            var aim = cam.transform.rotation * Quaternion.Euler(55f, 0, 0);   // 찾을 것이 없으면 힘없이 처진다
+            if (near)
+            {
+                float shake = Mathf.Clamp01(1f - best / RodTremble) * 7f;
+                aim = Quaternion.LookRotation(near.transform.position - rod.transform.position, Vector3.up) * Quaternion.Euler((Mathf.PerlinNoise(Time.time * 23f, 1f) - 0.5f) * shake, (Mathf.PerlinNoise(2f, Time.time * 23f) - 0.5f) * shake, 0);
+            }
+            rod.transform.rotation = Quaternion.Slerp(rod.transform.rotation, aim, 1f - Mathf.Exp(-7f * Time.deltaTime));
+        }
         // 횃불을 넣으면 눈이 천천히 익숙해지고, 다시 켜면 바로 사라진다.
         bool dark = dungeon && !torchLit;
         adapt = Mathf.MoveTowards(adapt, dark ? 1f : 0f, Time.deltaTime / (dark ? AdaptSeconds : 0.3f));
-        nightEye.enabled = adapt > 0.01f;
-        nightEye.intensity = DarkPower * adapt;
     }
 
     public void WriteState(FastBufferWriter w)

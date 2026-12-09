@@ -424,6 +424,7 @@ public sealed class Monster : MonoBehaviour
                 if (!agent.pathPending && agent.remainingDistance < 1f)
                 {
                     // 다 왔다. 훔친 것을 내려놓고 그 옆에서 잔다.
+                    prize.Untag();
                     DropPrize(Vector3.zero);
                     state = S.Sleep; agent.isStopped = true;
                 }
