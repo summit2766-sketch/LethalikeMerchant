@@ -5,9 +5,9 @@ using UnityEngine;
 /// 자기 몸의 이동은 각자 계산하고, 체력·소지품·밀려남은 호스트가 정한다.
 public sealed class Merc : MonoBehaviour
 {
-    public const int Layer = 8, CorpseLayer = 12, Slots = 4, RodSlot = 4;
-    /// 숫자 키 1~5가 고르는 것: 횃불, 다우징 로드, 장물 칸 셋. selected에는 이 값이 들어간다.
-    public static readonly int[] BeltOrder = { 0, RodSlot, 1, 2, 3 };
+    public const int Layer = 8, CorpseLayer = 12, Slots = 5, RodSlot = 5;
+    /// 숫자 키 1~6이 고르는 것: 횃불, 다우징 로드, 장물 칸 넷. selected에는 이 값이 들어간다.
+    public static readonly int[] BeltOrder = { 0, RodSlot, 1, 2, 3, 4 };
     public static readonly float RodTremble = Data.F("rod.tremble_m");
     // 몸과 빛의 수치는 모두 Resources/Data/config.csv의 player.* 와 light.* 값이다. 인간 기준이고, 던전에서는 종족·성급 배율이 곱해진다.
     public static readonly float WalkSpeed = Data.F("player.walk_speed_mps"), SprintSpeed = Data.F("player.sprint_speed_mps"), CrouchSpeed = Data.F("player.crouch_speed_mps"), ProneSpeed = Data.F("player.prone_speed_mps");
@@ -49,7 +49,7 @@ public sealed class Merc : MonoBehaviour
     public ulong id; public bool isLocal;
     // 호스트가 정하는 값
     public int hp = 10, maxHp = 10; public bool alive = true;
-    public readonly int[] slots = { -1, -1, -1, -1 };   // 0번은 횃불 자리라 쓰지 않는다
+    public readonly int[] slots = { -1, -1, -1, -1, -1 };   // 0번은 횃불 자리라 쓰지 않는다
     public int twoHanded = -1;
     public byte pushSerial; public Vector3 push;
     // 각자 정하는 값
@@ -142,14 +142,14 @@ public sealed class Merc : MonoBehaviour
     }
 
     /// 호스트가 정한 값을 반영한다. 호스트 자신과 참가자 모두 같은 길로 들어온다.
-    public void SetAuthoritative(int newHp, int newMax, bool newAlive, int s1, int s2, int s3, int two)
+    public void SetAuthoritative(int newHp, int newMax, bool newAlive, int s1, int s2, int s3, int s4, int two)
     {
         if (newHp < hp && newAlive && newMax == maxHp) { if (isLocal) hurtFlash = 0.6f; Sfx.Play(Sfx.Hurt, Chest, 0.9f); }
         bool died = alive && !newAlive, revived = !alive && newAlive;
         hp = newHp; maxHp = newMax; alive = newAlive;
         if (died) StartRagdoll();
         if (revived) EndRagdoll();
-        int[] next = { -1, s1, s2, s3 };
+        int[] next = { -1, s1, s2, s3, s4 };
         for (int i = 1; i < Slots; i++)
         {
             if (isLocal && next[i] >= 0 && slots[i] != next[i]) selected = i;   // 방금 주운 것을 손에 든다
@@ -205,7 +205,7 @@ public sealed class Merc : MonoBehaviour
     private void OnDestroy() { if (corpse) Destroy(corpse); }
 
     /// 장물을 하나라도 지니고 있는가. 고블린은 이런 사람만 노린다.
-    public bool Carrying => twoHanded >= 0 || slots[1] >= 0 || slots[2] >= 0 || slots[3] >= 0;
+    public bool Carrying => twoHanded >= 0 || slots[1] >= 0 || slots[2] >= 0 || slots[3] >= 0 || slots[4] >= 0;
 
     public float CarriedWeight()
     {
@@ -455,10 +455,54 @@ public sealed class Merc : MonoBehaviour
         }
     }
 
+    private static readonly float DarkWall = Data.F("light.dark_wall_mult"), DarkCeiling = Data.F("light.dark_ceiling_mult");
+    private float rodTimer, rodDist; private Loot rodFound; private Vector3 rodTurn; private bool rodDirect;
+    private static readonly UnityEngine.AI.NavMeshPath rodPath = new UnityEngine.AI.NavMeshPath();
+
+    /// 다우징 로드가 가리킬 장물을 고른다. 직선으로 가까운 몇 개 가운데 걸어서 가장 가까운 것을 고르고, 벽 너머가 아니라 그리로 가는 길의 다음 모퉁이를 기억한다.
+    private void Dowse()
+    {
+        rodFound = null; rodDist = float.MaxValue; rodDirect = true;
+        var near = new System.Collections.Generic.List<Loot>();
+        foreach (var l in Game.I.loot.Values)
+            if (l.state == Loot.St.World && !World.Wagon.Contains(l.transform.position)) near.Add(l);
+        Vector3 here = transform.position;
+        near.Sort((a, b) => (a.transform.position - here).sqrMagnitude.CompareTo((b.transform.position - here).sqrMagnitude));
+        if (!UnityEngine.AI.NavMesh.SamplePosition(here, out var from, 2f, UnityEngine.AI.NavMesh.AllAreas))
+        {
+            if (near.Count > 0) { rodFound = near[0]; rodDist = Vector3.Distance(near[0].transform.position, here); }
+            return;
+        }
+        for (int i = 0; i < near.Count && i < 5; i++)
+        {
+            float straight = Vector3.Distance(near[i].transform.position, here);
+            if (straight >= rodDist) break;   // 직선으로도 더 먼 것은 걸어서도 더 멀다
+            float walk = straight; bool direct = true; Vector3 turn = near[i].transform.position;
+            if (UnityEngine.AI.NavMesh.SamplePosition(near[i].transform.position, out var to, 2.5f, UnityEngine.AI.NavMesh.AllAreas) &&
+                UnityEngine.AI.NavMesh.CalculatePath(from.position, to.position, UnityEngine.AI.NavMesh.AllAreas, rodPath) && rodPath.corners.Length >= 2)
+            {
+                var c = rodPath.corners; walk = 0f;
+                for (int k = 1; k < c.Length; k++) walk += Vector3.Distance(c[k - 1], c[k]);
+                int next = 1;
+                while (next < c.Length - 1 && Vector3.Distance(c[next], from.position) < 0.8f) next++;
+                direct = next >= c.Length - 1;
+                if (!direct) turn = c[next];
+            }
+            if (walk < rodDist) { rodDist = walk; rodFound = near[i]; rodDirect = direct; rodTurn = turn; }
+        }
+    }
+
+    private Vector3 RodTarget(Loot found) => rodDirect ? found.transform.position : rodTurn + Vector3.up * (rod.transform.position.y - transform.position.y - 0.25f);
+
     private void Lighting(bool dungeon)
     {
         Game.I.sun.enabled = !dungeon;
-        RenderSettings.ambientLight = dungeon ? new Color(0.008f, 0.008f, 0.012f) + new Color(0.55f, 0.65f, 0.85f) * (DarkPower * adapt) : new Color(0.55f, 0.55f, 0.50f);
+        // 던전에서는 바닥·벽·천장의 밝기를 조금씩 달리해, 횃불 없이도 벽과 통로의 경계가 보이게 한다.
+        var ambient = dungeon ? new Color(0.008f, 0.008f, 0.012f) + new Color(0.55f, 0.65f, 0.85f) * (DarkPower * adapt) : new Color(0.55f, 0.55f, 0.50f);
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+        RenderSettings.ambientSkyColor = ambient;
+        RenderSettings.ambientEquatorColor = dungeon ? ambient * DarkWall : ambient;
+        RenderSettings.ambientGroundColor = dungeon ? ambient * DarkCeiling : ambient;
         cam.backgroundColor = dungeon ? new Color(0.004f, 0.005f, 0.008f) : new Color(0.55f, 0.70f, 0.85f);
         RenderSettings.fog = dungeon;
         fogNow = TorchFog;
@@ -475,19 +519,16 @@ public sealed class Merc : MonoBehaviour
         if (rod.activeSelf != dowsing) rod.SetActive(dowsing);
         if (dowsing)
         {
-            rod.transform.localPosition = new Vector3(0.05f, -0.26f, 0.55f) + handBob;
-            Loot near = null; float best = float.MaxValue;
-            foreach (var l in Game.I.loot.Values)
-            {
-                if (l.state != Loot.St.World || World.Wagon.Contains(l.transform.position)) continue;
-                float d = Vector3.Distance(l.transform.position, rod.transform.position);
-                if (d < best) { best = d; near = l; }
-            }
+            rod.transform.localPosition = new Vector3(0.27f, -0.2f, 0.55f) + handBob;
+            rodTimer -= Time.deltaTime;
+            if (rodTimer <= 0f) { rodTimer = 0.3f; Dowse(); }
+            Loot near = rodFound; float best = rodDist;
+            if (near && near.state != Loot.St.World) near = null;
             var aim = cam.transform.rotation * Quaternion.Euler(55f, 0, 0);   // 찾을 것이 없으면 힘없이 처진다
             if (near)
             {
                 float shake = Mathf.Clamp01(1f - best / RodTremble) * 7f;
-                aim = Quaternion.LookRotation(near.transform.position - rod.transform.position, Vector3.up) * Quaternion.Euler((Mathf.PerlinNoise(Time.time * 23f, 1f) - 0.5f) * shake, (Mathf.PerlinNoise(2f, Time.time * 23f) - 0.5f) * shake, 0);
+                aim = Quaternion.LookRotation(RodTarget(near) - rod.transform.position, Vector3.up) * Quaternion.Euler((Mathf.PerlinNoise(Time.time * 23f, 1f) - 0.5f) * shake, (Mathf.PerlinNoise(2f, Time.time * 23f) - 0.5f) * shake, 0);
             }
             rod.transform.rotation = Quaternion.Slerp(rod.transform.rotation, aim, 1f - Mathf.Exp(-7f * Time.deltaTime));
         }

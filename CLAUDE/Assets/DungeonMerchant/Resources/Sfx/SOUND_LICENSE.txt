@@ -1,0 +1,5 @@
+이 폴더의 소리는 모두 OpenGameArt.org에서 받은 CC0(퍼블릭 도메인) 자료다. 출처 표기 의무는 없지만 적어 둔다.
+- RPG Sound Pack (artisticdude)  https://opengameart.org/content/rpg-sound-pack
+- 80 CC0 creature SFX (rubberduck)  https://opengameart.org/content/80-cc0-creature-sfx
+- 100 CC0 SFX (rubberduck)  https://opengameart.org/content/100-cc0-sfx
+- Different steps on wood, stone, leaves, gravel and mud (TinyWorlds)  https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud

@@ -254,7 +254,7 @@ public sealed class Monster : MonoBehaviour
         if (voiceTimer <= 0f && type != Mimic && state != S.Dead)
         {
             // 자는 놈은 낮게 코를 골고, 도는 놈은 가끔 웅얼거린다. 귀 기울이면 미리 알 수 있다.
-            if (state == S.Sleep) { voiceTimer = 3.2f; Sfx.Play(Sfx.Mutter, pos, 0.35f, 0.55f, 9f); }
+            if (state == S.Sleep) { voiceTimer = 3.2f; Sfx.Play(Sfx.Snore, pos, 0.35f, Sfx.Snore == Sfx.Mutter ? 0.55f : info.voice > 1f ? 1.25f : 0.8f, 9f); }
             else { voiceTimer = Random.Range(5f, 11f); if (!Hunting) Sfx.Play(Sfx.Mutter, pos, 0.6f, info.voice, 16f); }
         }
         if (use) use.kind = state == S.Sleep ? Interactable.ChestKind : -1;

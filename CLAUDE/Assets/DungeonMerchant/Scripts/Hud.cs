@@ -66,7 +66,7 @@ public sealed class Hud : MonoBehaviour
 
         WorldLabels(g, me, scale);
         Status(g, me);
-        if (g.InDungeon) Belt(g, me);
+        if (g.InDungeon && (Panel >= 0 || Cursor.lockState == CursorLockMode.Locked || Application.isBatchMode)) Belt(g, me);   // 멈춤 메뉴와 겹치지 않게
         if (Panel >= 0) Facility(g);
         else if (Cursor.lockState != CursorLockMode.Locked) Paused(g);
         else Crosshair(me);
@@ -152,7 +152,7 @@ public sealed class Hud : MonoBehaviour
     private void Belt(Game g, Merc me)
     {
         const float size = 74f, gap = 6f;
-        float x0 = W / 2 - (size * 5 + gap * 4) / 2, y = H - size - 14;
+        float x0 = W / 2 - (size * 6 + gap * 5) / 2, y = H - size - 14;
         bool both = me.twoHanded >= 0;
         for (int n = 0; n < Merc.BeltOrder.Length; n++)
         {
@@ -252,7 +252,7 @@ public sealed class Hud : MonoBehaviour
         if (!Mathf.Approximately(loud, Options.Volume)) Options.Volume = loud;
         GUILayout.Space(14);
         GUILayout.Label("조작법", small);
-        GUILayout.Label("W A S D  이동      Shift  달리기      Space  점프\nC  웅크리기 (누르는 동안)      Z  엎드리기 / 일어나기\nE  줍기 · 열기 · 시설 쓰기\n1  횃불      2  다우징 로드 (가까운 장물 쪽을 가리킨다)      3 4 5  장물 칸\n왼쪽 클릭  검 휘두르기      오른쪽 클릭  던지기      Q  내려놓기\nF  밀치기      Esc  이 메뉴", small);
+        GUILayout.Label("W A S D  이동      Shift  달리기      Space  점프\nC  웅크리기 (누르는 동안)      Z  엎드리기 / 일어나기\nE  줍기 · 열기 · 시설 쓰기\n1  횃불      2  다우징 로드 (장물로 가는 길을 가리킨다)\n3 4 5 6  장물 칸\n왼쪽 클릭  검 휘두르기      오른쪽 클릭  던지기      Q  내려놓기\nF  밀치기      Esc  이 메뉴", small);
         GUILayout.EndArea();
     }
 

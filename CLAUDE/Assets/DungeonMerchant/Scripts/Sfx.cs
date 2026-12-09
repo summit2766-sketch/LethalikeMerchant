@@ -4,7 +4,7 @@ using UnityEngine;
 /// 소리 파일 없이 코드로 합성한 효과음. 나중에 실제 녹음으로 바꿀 때는 아래 Clip 줄만 갈아 끼우면 된다.
 public sealed class Sfx : MonoBehaviour
 {
-    public static AudioClip Step, Thud, Growl, Screech, Chomp, DoorCreak, Bash, Boom, Beep, Click, Bell, Pick, Shatter, Hurt, Coin, Whoosh, Drip, Mutter;
+    public static AudioClip Step, Thud, Growl, Screech, Chomp, DoorCreak, Bash, Boom, Beep, Click, Bell, Pick, Shatter, Hurt, Coin, Whoosh, Drip, Mutter, Snore;
     private static AudioClip drone, heart;
     public static float Danger;   // 0~1. 쫓기고 있으면 심장 소리가 커진다.
 
@@ -57,6 +57,11 @@ public sealed class Sfx : MonoBehaviour
         Drip = Clip("drip", 0.16f, (t, u) => Mathf.Sin(TAU * Mathf.Lerp(1300f, 700f, u) * t) * Mathf.Exp(-t * 30f) * 0.5f);
         float brown = 0f;
         drone = Clip("drone", 6f, (t, u) => { brown = Mathf.Clamp(brown + Noise() * 0.02f, -1f, 1f); float edge = Mathf.Min(1f, Mathf.Min(u, 1f - u) * 12f); return (brown * 0.8f + Mathf.Sin(TAU * 55f * t) * 0.25f * (0.6f + 0.4f * Mathf.Sin(t * 1.3f))) * edge; }, 0.05f);
+        Snore = Mutter;
+        // 녹음된 소리가 Resources/Sfx에 있으면 합성음 대신 쓴다. 이름_1, 이름_2…가 있으면 그 가운데 하나를 골라 낸다.
+        Recorded(ref Step, "step"); Recorded(ref Thud, "thud"); Recorded(ref Growl, "growl"); Recorded(ref Screech, "screech"); Recorded(ref Mutter, "mutter"); Recorded(ref Snore, "snore");
+        Recorded(ref Chomp, "chomp"); Recorded(ref DoorCreak, "door"); Recorded(ref Bash, "bash"); Recorded(ref Boom, "boom"); Recorded(ref Click, "click"); Recorded(ref Bell, "bell");
+        Recorded(ref Pick, "pick"); Recorded(ref Shatter, "shatter"); Recorded(ref Hurt, "hurt"); Recorded(ref Coin, "coin"); Recorded(ref Whoosh, "whoosh"); Recorded(ref Drip, "drip");
         heart = Clip("heart", 0.8f, (t, u) => Mathf.Sin(TAU * 58f * t) * (Mathf.Exp(-t * 28f) + 0.7f * Mathf.Exp(-Mathf.Abs(t - 0.24f) * 28f) * (t > 0.2f ? 1f : 0f)), 0.3f);
     }
 
@@ -68,9 +73,19 @@ public sealed class Sfx : MonoBehaviour
     private static readonly System.Collections.Generic.List<float> voices = new System.Collections.Generic.List<float>();
     private static AnimationCurve falloff;
 
+    private static readonly System.Collections.Generic.Dictionary<AudioClip, AudioClip[]> takes = new System.Collections.Generic.Dictionary<AudioClip, AudioClip[]>();
+    private static void Recorded(ref AudioClip slot, string name)
+    {
+        var found = new System.Collections.Generic.List<AudioClip>();
+        for (int i = 1; i <= 6; i++) { var c = Resources.Load<AudioClip>("Sfx/" + name + "_" + i); if (c) found.Add(c); }
+        if (found.Count == 0) return;
+        slot = found[0]; takes[slot] = found.ToArray();
+    }
+
     public static void Play(AudioClip clip, Vector3 at, float volume = 1f, float pitch = 1f, float range = 24f)
     {
         if (!clip) return;
+        var key = clip;   // 겹침 판정은 종류 단위로 한다
         range *= RangeScale;
         var me = Game.I ? Game.I.local : null;
         bool muffled = false;
@@ -80,12 +95,13 @@ public sealed class Sfx : MonoBehaviour
             float far = Vector3.Distance(ear, at);
             if (far > range) return;   // 안 들릴 소리는 만들지 않는다
             // 같은 소리가 거의 같은 때 가까운 자리에서 또 나면 겹쳐서 뭉개지므로 하나만 낸다.
-            if (lastPlayed.TryGetValue(clip, out float when) && Time.unscaledTime - when < SameGap && Vector3.Distance(lastPlace[clip], at) < 4f) return;
+            if (lastPlayed.TryGetValue(key, out float when) && Time.unscaledTime - when < SameGap && Vector3.Distance(lastPlace[key], at) < 4f) return;
             voices.RemoveAll(end => end < Time.unscaledTime);
             if (voices.Count >= MaxVoices && far > 4f) return;   // 한꺼번에 나는 소리 수를 막는다. 바로 옆 소리는 살린다
             muffled = far > 1.5f && Physics.Linecast(ear, at, World.SolidMask, QueryTriggerInteraction.Ignore);   // 벽이나 문 너머
         }
-        lastPlayed[clip] = Time.unscaledTime; lastPlace[clip] = at;
+        lastPlayed[key] = Time.unscaledTime; lastPlace[key] = at;
+        if (takes.TryGetValue(clip, out var options)) clip = options[UnityEngine.Random.Range(0, options.Length)];
         voices.Add(Time.unscaledTime + clip.length / Mathf.Max(0.2f, pitch));
         if (falloff == null) falloff = new AnimationCurve(new Keyframe(0f, 1f), new Keyframe(0.08f, 1f), new Keyframe(0.25f, 0.45f), new Keyframe(0.5f, 0.16f), new Keyframe(0.75f, 0.05f), new Keyframe(1f, 0f));
         if (muffled) volume *= WallVolume;

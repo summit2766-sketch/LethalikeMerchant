@@ -133,7 +133,7 @@ public sealed class Game : MonoBehaviour
             if (m.race < 0) m.race = Ledger.DefaultRace;
             m.star = 0;
             int hp = Ledger.MercHp(m.race, m.star);
-            m.SetAuthoritative(hp, hp, true, -1, -1, -1, -1);
+            m.SetAuthoritative(hp, hp, true, -1, -1, -1, -1, -1);
         }
         if (mine)
         {
@@ -229,7 +229,7 @@ public sealed class Game : MonoBehaviour
         nextFoeId = 0; spareChest = quest.chests; waveTimer = quest.waveSeconds;
         while (SpawnFoe(quest, quest.powerStart, false)) { }
 
-        foreach (var m in mercs.Values) { int hp = Ledger.MercHp(m.race, m.star); m.SetAuthoritative(hp, hp, true, -1, -1, -1, -1); }
+        foreach (var m in mercs.Values) { int hp = Ledger.MercHp(m.race, m.star); m.SetAuthoritative(hp, hp, true, -1, -1, -1, -1, -1); }
         World.Wagon.ResetOpen();
         SetPhase(Phase.Dungeon);
         Banner(quest.name);
@@ -259,7 +259,7 @@ public sealed class Game : MonoBehaviour
                 if (l.state == Loot.St.World && World.Wagon.Contains(l.transform.position)) { ledger.AddCargo(l.kind, l.durability, l.grade, l.swing, l.known); cargo++; }
         string sales = ledger.EndExpedition(rng);
         ClearExpedition();
-        foreach (var m in mercs.Values) m.SetAuthoritative(Merc.TownHp, Merc.TownHp, true, -1, -1, -1, -1);
+        foreach (var m in mercs.Values) m.SetAuthoritative(Merc.TownHp, Merc.TownHp, true, -1, -1, -1, -1, -1);
         SetPhase(Phase.Town);
         string result = returned ? "귀환했다. 화물 " + cargo + "점이 상점에 들어왔다." : "전멸했다. 이번 원정의 화물은 없다.";
         if (sales != "") result += " " + sales;
@@ -368,22 +368,22 @@ public sealed class Game : MonoBehaviour
         if (!m.alive) return;
         if (push != Vector3.zero) Push(m, push);
         int hp = Mathf.Max(0, m.hp - damage);
-        if (hp > 0) { m.SetAuthoritative(hp, m.maxHp, true, m.slots[1], m.slots[2], m.slots[3], m.twoHanded); return; }
+        if (hp > 0) { m.SetAuthoritative(hp, m.maxHp, true, m.slots[1], m.slots[2], m.slots[3], m.slots[4], m.twoHanded); return; }
         DropAll(m);
-        m.SetAuthoritative(0, m.maxHp, false, -1, -1, -1, -1);
+        m.SetAuthoritative(0, m.maxHp, false, -1, -1, -1, -1, -1);
     }
 
     private void DropAll(Merc m)
     {
         foreach (var l in loot.Values)
             if (l.state == Loot.St.Held && l.holder == m.id) l.Release(m.transform.position + Vector3.up * 0.8f, Vector3.zero);
-        m.SetAuthoritative(m.hp, m.maxHp, m.alive, -1, -1, -1, -1);
+        m.SetAuthoritative(m.hp, m.maxHp, m.alive, -1, -1, -1, -1, -1);
     }
 
     private static void Unhand(Merc m, int item)
     {
         var s = m.slots;
-        m.SetAuthoritative(m.hp, m.maxHp, m.alive, s[1] == item ? -1 : s[1], s[2] == item ? -1 : s[2], s[3] == item ? -1 : s[3], m.twoHanded == item ? -1 : m.twoHanded);
+        m.SetAuthoritative(m.hp, m.maxHp, m.alive, s[1] == item ? -1 : s[1], s[2] == item ? -1 : s[2], s[3] == item ? -1 : s[3], s[4] == item ? -1 : s[4], m.twoHanded == item ? -1 : m.twoHanded);
     }
 
     // ───────── 요청 처리 ─────────
@@ -432,13 +432,13 @@ public sealed class Game : MonoBehaviour
                 if (item.Info.twoHanded && !Ledger.Races[m.race < 0 ? Ledger.HumanRace : m.race].oneSlot)   // 힘센 종족은 큰 장물도 허리띠 칸에 넣는다
                 {
                     item.Hold(sender, Loot.TwoHandSlot);
-                    m.SetAuthoritative(m.hp, m.maxHp, true, m.slots[1], m.slots[2], m.slots[3], item.id);
+                    m.SetAuthoritative(m.hp, m.maxHp, true, m.slots[1], m.slots[2], m.slots[3], m.slots[4], item.id);
                     return;
                 }
-                int free = m.slots[1] < 0 ? 1 : m.slots[2] < 0 ? 2 : m.slots[3] < 0 ? 3 : -1;
+                int free = m.slots[1] < 0 ? 1 : m.slots[2] < 0 ? 2 : m.slots[3] < 0 ? 3 : m.slots[4] < 0 ? 4 : -1;
                 if (free < 0) return;
                 item.Hold(sender, free);
-                m.SetAuthoritative(m.hp, m.maxHp, true, free == 1 ? item.id : m.slots[1], free == 2 ? item.id : m.slots[2], free == 3 ? item.id : m.slots[3], -1);
+                m.SetAuthoritative(m.hp, m.maxHp, true, free == 1 ? item.id : m.slots[1], free == 2 ? item.id : m.slots[2], free == 3 ? item.id : m.slots[3], free == 4 ? item.id : m.slots[4], -1);
                 break;
 
             case Req.Drop:
@@ -548,7 +548,7 @@ public sealed class Game : MonoBehaviour
             w.WriteValueSafe(m.id);
             m.WriteState(w);
             w.WriteValueSafe((short)m.hp); w.WriteValueSafe((short)m.maxHp); w.WriteValueSafe(m.alive);
-            w.WriteValueSafe((short)m.slots[1]); w.WriteValueSafe((short)m.slots[2]); w.WriteValueSafe((short)m.slots[3]);
+            w.WriteValueSafe((short)m.slots[1]); w.WriteValueSafe((short)m.slots[2]); w.WriteValueSafe((short)m.slots[3]); w.WriteValueSafe((short)m.slots[4]);
             w.WriteValueSafe((short)m.twoHanded);
             w.WriteValueSafe(m.pushSerial); w.WriteValueSafe(m.push);
             w.WriteValueSafe((sbyte)m.race); w.WriteValueSafe((byte)m.star);
@@ -608,8 +608,8 @@ public sealed class Game : MonoBehaviour
             m.ReadState(r, !m.isLocal);
             if (fresh) m.transform.position = m.netPos;
             r.ReadValueSafe(out short hp); r.ReadValueSafe(out short maxHp); r.ReadValueSafe(out bool alive);
-            r.ReadValueSafe(out short s1); r.ReadValueSafe(out short s2); r.ReadValueSafe(out short s3); r.ReadValueSafe(out short two);
-            m.SetAuthoritative(hp, maxHp, alive, s1, s2, s3, two);
+            r.ReadValueSafe(out short s1); r.ReadValueSafe(out short s2); r.ReadValueSafe(out short s3); r.ReadValueSafe(out short s4); r.ReadValueSafe(out short two);
+            m.SetAuthoritative(hp, maxHp, alive, s1, s2, s3, s4, two);
             r.ReadValueSafe(out byte pushSerial); r.ReadValueSafe(out Vector3 push);
             m.SetPush(pushSerial, push, !added);
             r.ReadValueSafe(out sbyte race); r.ReadValueSafe(out byte star);

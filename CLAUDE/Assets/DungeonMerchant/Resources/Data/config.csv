@@ -36,6 +36,8 @@ light.torch_range_m,9,횃불 빛이 닿는 거리
 light.torch_power,1.45,횃불 밝기
 light.torch_fog,0.095,횃불을 들었을 때 안개 짙기
 light.dark_power,0.12,횃불을 넣었을 때 던전 전체가 어슴푸레 보이는 밝기 (거리 제한 없음)
+light.dark_wall_mult,0.72,횃불을 넣었을 때 벽 밝기 (바닥 대비 배수. 벽과 바닥 경계가 보이게)
+light.dark_ceiling_mult,0.5,횃불을 넣었을 때 천장 밝기 (바닥 대비 배수)
 light.adapt_sec,2.7,어둠에 눈이 익는 시간
 light.wall_torch_range_m,5.5,벽 횃불 빛이 닿는 거리
 light.wall_torch_power,0.75,벽 횃불 밝기
@@ -74,7 +76,7 @@ trap.radius_m,3,낙석이 덮치는 반경
 # 짐마차와 장물
 wagon.size_mult,1,짐칸 가로·세로 배율
 wagon.capacity_kg,140,짐칸에 실을 수 있는 무게. 넘으면 출발하지 못한다
-item.size_mult,1.9,모든 장물 크기 배율
+item.size_mult,2.4,모든 장물 크기 배율
 # 던전 생성
 dungeon.extra_door_pct,10,맞붙어 있지만 이어지지 않은 방 사이에 문이 더 날 확률
 dungeon.door_pct,70,통로에 문짝이 달릴 확률
