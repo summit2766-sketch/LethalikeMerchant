@@ -130,6 +130,54 @@ public static class Setup
         Object.Destroy(go);
     }
 
+    private const string VillageScene = "Assets/Village/Village.unity", VillagePrefabPath = "Assets/DungeonMerchant/Resources/Village.prefab";
+
+    /// 마을 장면(Assets/Village)을 고친 뒤에 실행한다. 장면의 마을 뿌리를 게임이 불러 쓰는 모형으로 다시 저장한다.
+    [MenuItem("Dungeon Merchant/마을 모형 다시 만들기")]
+    public static void VillagePrefab()
+    {
+        var scene = EditorSceneManager.OpenScene(VillageScene, OpenSceneMode.Single);
+        GameObject root = null;
+        // 둘러보기용 카메라가 달린 뿌리는 빼고, 건물이 든 뿌리만 쓴다.
+        foreach (var go in scene.GetRootGameObjects()) if (!go.GetComponentInChildren<Camera>() && go.GetComponentInChildren<Collider>()) root = go;
+        if (!root) { Debug.LogError("마을 장면에서 마을 뿌리를 찾지 못했다."); return; }
+        PrefabUtility.SaveAsPrefabAsset(root, VillagePrefabPath, out bool ok);
+        Debug.Log("VILLAGE " + (ok ? "저장함: " : "저장 실패: ") + root.name + ", 물체 " + root.GetComponentsInChildren<Transform>().Length + "개");
+        if (File.Exists(ScenePath)) EditorSceneManager.OpenScene(ScenePath);
+    }
+
+    /// 새 마을: 시설이 다 붙었는지, 출발 자리가 비어 있고 바닥이 있는지 본다. 그림도 남긴다.
+    private static bool TownCheck(Game g, Merc me)
+    {
+        string names = ""; foreach (var s in World.Stations) names += s.label + s.labelAt.ToString("F1") + " ";
+        log.Add("마을 시설 " + World.Stations.Count + "곳: " + names);
+        if (World.Stations.Count != 7) { Fail("마을 시설 수가 다름"); return false; }
+        foreach (int kind in new[] { Interactable.Tavern, Interactable.Board, Interactable.Shop, Interactable.Guild })
+            if (!World.Stations.Exists(s => s.kind == kind)) { Fail("마을에 빠진 시설 종류: " + kind); return false; }
+        if (Vector3.Distance(me.transform.position, World.TownSpawn) > 1.5f) { Fail("마을 출발 자리에 서 있지 않음: " + me.transform.position); return false; }
+        for (int i = 0; i < Net.MaxPlayers; i++)
+        {
+            var p = World.TownSpawn + Vector3.right * 1.6f * i;
+            if (i > 0 && Physics.CheckCapsule(p + Vector3.up * 0.5f, p + Vector3.up * 1.4f, 0.35f, World.SolidMask, QueryTriggerInteraction.Ignore)) { Fail("마을 출발 자리 " + i + "번이 막혀 있음"); return false; }
+            if (!Physics.Raycast(p + Vector3.up, Vector3.down, 1.6f, World.SolidMask)) { Fail("마을 출발 자리 " + i + "번에 바닥이 없음"); return false; }
+        }
+        // 성문 밖은 바닥이 끝나므로 문 바로 밖이 막혀 있어야 한다.
+        if (!Physics.Linecast(new Vector3(11, 1, -12), new Vector3(11, 1, -18), World.SolidMask, QueryTriggerInteraction.Ignore)) { Fail("성문 밖으로 나갈 수 있음"); return false; }
+        if (CanDraw)
+        {
+            var cam = me.cam.transform; var was = cam.position; var rot = cam.rotation;
+            (string name, Vector3 at, float yaw)[] views =
+            {
+                ("shot_town", World.TownSpawn, -28f), ("shot_town_guild", new Vector3(-3, 0.76f, 14.5f), 0f), ("shot_town_board", new Vector3(-5, 0.76f, 18.5f), -100f),
+                ("shot_town_tavern", new Vector3(-8, 0, -6.5f), -90f), ("shot_town_store", new Vector3(-11, 0, 3.2f), 35f), ("shot_town_cart", new Vector3(-12.5f, 0, -0.8f), -90f),
+                ("shot_town_wagon", new Vector3(7, 0, -5), 125f), ("shot_town_gate", new Vector3(9, 0, -4), 170f),
+            };
+            foreach (var v in views) { cam.SetPositionAndRotation(v.at + Vector3.up * 1.6f, Quaternion.Euler(4, v.yaw, 0)); Shot(me.cam, v.name, 1280, 720); }
+            cam.SetPositionAndRotation(was, rot);
+        }
+        return true;
+    }
+
     private static bool Reachable(Vector3 target)
     {
         var path = new NavMeshPath(); target.y = 0f;
@@ -200,7 +248,7 @@ public static class Setup
                 if (Wait(0.5)) return;
                 g.Request(new Req(Req.Depart));
                 if (g.phase != Phase.Town) { Fail("의뢰와 고용 없이 출발함"); return; }
-                if (CanDraw) Shot(me.cam, "shot_town", 1280, 720);
+                if (!TownCheck(g, me)) return;
                 g.Request(new Req(Req.Hire, 990));
                 if (me.race >= 0) { Fail("없는 종족이 골라짐"); return; }
                 // 종족마다 체력 배율이 다르게 들어가는지

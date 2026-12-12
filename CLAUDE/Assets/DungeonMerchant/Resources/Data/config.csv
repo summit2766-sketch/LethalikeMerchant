@@ -101,3 +101,12 @@ sound.wall_cutoff_hz,900,벽 너머 소리가 먹먹해지는 정도 (낮을수�
 sound.same_gap_sec,0.12,같은 소리가 가까운 자리에서 이 시간 안에 또 나면 내지 않는다
 sound.max_voices,10,한꺼번에 낼 수 있는 소리 수
 rod.tremble_m,8,다우징 로드가 떨기 시작하는 거리 (장물에 가까울수록 세게 떤다)
+# 화면 UI 색 (마을 분위기: 황혼 자주, 황동, 진홍)
+ui.panel_hex,1c0e11,창 바탕 색
+ui.border_hex,c8943c,창과 단추 테두리 색 (황동)
+ui.header_hex,6e1719,창 머리띠 색 (진홍)
+ui.text_hex,ffe8ba,글자 색 (양피지)
+ui.title_hex,ffd070,제목 글자 색 (금)
+ui.button_hex,4a2a1c,단추 색 (호두나무)
+ui.button_hover_hex,6b3a22,마우스를 올린 단추 색
+ui.button_press_hex,8a1f20,누른 단추 색

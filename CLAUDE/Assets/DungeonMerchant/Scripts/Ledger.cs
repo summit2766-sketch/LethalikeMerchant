@@ -145,7 +145,7 @@ public sealed class Ledger
     {
         why = null;
         if (Overdue) why = "상납 기한이다. 길드에 상납해야 다시 떠날 수 있다.";
-        else if (quest < 0) why = "의뢰서 벽에서 의뢰를 먼저 고른다.";
+        else if (quest < 0) why = "의뢰 게시판에서 의뢰를 먼저 고른다.";
         else if (hireCost > gold) why = "고용비가 모자란다. (" + gold + " / " + hireCost + "G) 더 싼 용병을 고른다.";
         return why == null;
     }

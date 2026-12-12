@@ -7,7 +7,11 @@ using UnityEngine;
 public sealed class Hud : MonoBehaviour
 {
     public static int Panel = -1;   // 열려 있는 시설 창. -1이면 없음.
-    private GUIStyle label, title, center, small, button;
+    private GUIStyle label, title, center, small, button, field, slider, thumb;
+    private Font sans, serif;
+    // 마을 분위기에 맞춘 색: 황혼 자주 바탕, 황동 테두리, 진홍 머리띠, 양피지 글자.
+    private static readonly Color PanelC = Data.C("ui.panel_hex"), BorderC = Data.C("ui.border_hex"), HeaderC = Data.C("ui.header_hex"), TextC = Data.C("ui.text_hex"), TitleC = Data.C("ui.title_hex");
+    private static readonly Color ButtonC = Data.C("ui.button_hex"), ButtonHoverC = Data.C("ui.button_hover_hex"), ButtonPressC = Data.C("ui.button_press_hex");
     private float W; private const float H = 720f;
     private string lanAddress;
     private Vector2 scroll;
@@ -28,12 +32,55 @@ public sealed class Hud : MonoBehaviour
     private void Styles()
     {
         if (label != null) return;
-        label = new GUIStyle(GUI.skin.label) { fontSize = 16, richText = true, wordWrap = true };
-        label.normal.textColor = Color.white;
+        sans = Font.CreateDynamicFontFromOSFont(new[] { "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Arial" }, 16);
+        serif = Font.CreateDynamicFontFromOSFont(new[] { "Batang", "AppleMyungjo", "Noto Serif CJK KR", "Malgun Gothic", "Arial" }, 26);
+        label = new GUIStyle(GUI.skin.label) { font = sans, fontSize = 16, richText = true, wordWrap = true };
+        label.normal.textColor = TextC;
         small = new GUIStyle(label) { fontSize = 13 };
-        title = new GUIStyle(label) { fontSize = 24, fontStyle = FontStyle.Bold };
+        title = new GUIStyle(label) { font = serif, fontSize = 26, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, wordWrap = false };
+        title.normal.textColor = TitleC;
         center = new GUIStyle(label) { alignment = TextAnchor.MiddleCenter, fontSize = 18 };
-        button = new GUIStyle(GUI.skin.button) { fontSize = 16, richText = true };
+        var dark = Color.Lerp(PanelC, Color.black, 0.35f);
+        button = new GUIStyle(GUI.skin.button) { font = sans, fontSize = 16, richText = true, border = new RectOffset(2, 2, 2, 2), padding = new RectOffset(10, 10, 6, 6) };
+        Paint(button.normal, ButtonC, BorderC * 0.7f); Paint(button.hover, ButtonHoverC, BorderC); Paint(button.active, ButtonPressC, BorderC);
+        Paint(button.focused, ButtonC, BorderC * 0.7f);
+        field = new GUIStyle(GUI.skin.textField) { font = sans, fontSize = 16, border = new RectOffset(2, 2, 2, 2), padding = new RectOffset(8, 8, 4, 4) };
+        Paint(field.normal, dark, BorderC * 0.6f); Paint(field.hover, dark, BorderC); Paint(field.focused, dark, BorderC);
+        slider = new GUIStyle(GUI.skin.horizontalSlider) { border = new RectOffset(2, 2, 2, 2), fixedHeight = 12, overflow = new RectOffset(), padding = new RectOffset() };
+        Paint(slider.normal, dark, BorderC * 0.6f);
+        thumb = new GUIStyle(GUI.skin.horizontalSliderThumb) { border = new RectOffset(2, 2, 2, 2), fixedHeight = 12, fixedWidth = 16, overflow = new RectOffset(), padding = new RectOffset() };
+        Paint(thumb.normal, BorderC, dark); Paint(thumb.hover, TitleC, dark); Paint(thumb.active, TitleC, dark);
+    }
+
+    /// 단색 바탕에 한 줄 테두리를 두른 작은 그림. 단추와 입력칸의 겉모습으로 쓴다.
+    private static void Paint(GUIStyleState state, Color fill, Color edge)
+    {
+        const int n = 8;
+        var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point };
+        fill.a = 1f; edge.a = 1f;
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) tex.SetPixel(x, y, x == 0 || y == 0 || x == n - 1 || y == n - 1 ? edge : fill);
+        tex.Apply();
+        state.background = tex; state.textColor = TextC;
+    }
+
+    /// 황동 테두리를 두른 자주색 판.
+    private static void Frame(Rect r)
+    {
+        Fill(new Rect(r.x - 2, r.y - 2, r.width + 4, r.height + 4), BorderC);
+        Fill(r, PanelC);
+        var line = BorderC; line.a = 0.3f;
+        Fill(new Rect(r.x + 4, r.y + 4, r.width - 8, 1), line); Fill(new Rect(r.x + 4, r.yMax - 5, r.width - 8, 1), line);
+        Fill(new Rect(r.x + 4, r.y + 4, 1, r.height - 8), line); Fill(new Rect(r.xMax - 5, r.y + 4, 1, r.height - 8), line);
+    }
+
+    /// 진홍 머리띠에 제목을 얹은 창. 내용을 그릴 자리를 돌려준다.
+    private Rect Window(Rect box, string name)
+    {
+        Frame(box);
+        Fill(new Rect(box.x, box.y, box.width, 48), HeaderC);
+        Fill(new Rect(box.x, box.y + 48, box.width, 2), BorderC);
+        GUI.Label(new Rect(box.x, box.y, box.width, 48), "◆  " + name + "  ◆", title);
+        return new Rect(box.x + 24, box.y + 62, box.width - 48, box.height - 80);
     }
 
     private static void Fill(Rect r, Color c)
@@ -78,11 +125,9 @@ public sealed class Hud : MonoBehaviour
 
     private void Menu(Game g)
     {
-        var box = new Rect(W / 2 - 190, 150, 380, 400);
-        Fill(box, new Color(0, 0, 0, 0.72f));
-        GUILayout.BeginArea(new Rect(box.x + 24, box.y + 20, box.width - 48, box.height - 40));
-        GUILayout.Label("던전 상인", title);
-        GUILayout.Label("첫 사이클 시험판", small);
+        var box = new Rect(W / 2 - 190, 120, 380, 470);
+        GUILayout.BeginArea(Window(box, "던전 상인"));
+        GUILayout.Label("첫 사이클 시험판", new GUIStyle(small) { alignment = TextAnchor.MiddleCenter });
         GUILayout.Space(16);
         if (g.joining) GUILayout.Label("호스트에 접속하는 중…", label);
         else
@@ -92,7 +137,7 @@ public sealed class Hud : MonoBehaviour
             if (GUILayout.Button("방 만들기 (최대 4명)", button, GUILayout.Height(40))) g.StartSession(NetMode.Host);
             GUILayout.Space(14);
             GUILayout.Label("호스트 주소", small);
-            g.address = GUILayout.TextField(g.address, GUILayout.Height(28));
+            g.address = GUILayout.TextField(g.address, field, GUILayout.Height(30));
             if (GUILayout.Button("참가", button, GUILayout.Height(40))) g.StartSession(NetMode.Client);
         }
         if (!string.IsNullOrEmpty(g.menuNotice)) { GUILayout.Space(10); GUILayout.Label("<color=#ffb070>" + g.menuNotice + "</color>", label); }
@@ -104,24 +149,25 @@ public sealed class Hud : MonoBehaviour
     private void Status(Game g, Merc me)
     {
         var l = g.ledger;
-        Fill(new Rect(12, 12, 250, 92), new Color(0, 0, 0, 0.5f));
+        Frame(new Rect(12, 12, 250, 92));
         GUI.Label(new Rect(22, 16, 240, 24), "금고  <b>" + l.gold + "G</b>", label);
         GUI.Label(new Rect(22, 40, 240, 24), "상납  " + l.Quota + "G", label);
         GUI.Label(new Rect(22, 64, 240, 24), l.Overdue ? "<color=#ff8060>상납 기한</color>" : "기한까지 원정 " + l.expeditionsLeft + "회", label);
         string where = g.InDungeon ? "던전" : "마을";
-        GUI.Label(new Rect(W - 190, 14, 180, 24), where + " · " + g.mercs.Count + "/" + Net.MaxPlayers + "명", label);
+        Frame(new Rect(W - 162, 12, 150, 32));
+        GUI.Label(new Rect(W - 162, 12, 150, 32), where + " · " + g.mercs.Count + "/" + Net.MaxPlayers + "명", new GUIStyle(center) { fontSize = 16 });
 
         if (!g.InDungeon) { Roster(g, me); return; }
-        Bar(new Rect(20, H - 54, 220, 14), me.hp / (float)Mathf.Max(1, me.maxHp), new Color(0.80f, 0.20f, 0.20f), "체력 " + me.hp + "/" + me.maxHp);
-        Bar(new Rect(20, H - 32, 220, 14), me.stamina, new Color(0.85f, 0.75f, 0.25f), "기력");
+        Bar(new Rect(20, H - 54, 220, 14), me.hp / (float)Mathf.Max(1, me.maxHp), new Color(0.72f, 0.16f, 0.16f), "체력 " + me.hp + "/" + me.maxHp);
+        Bar(new Rect(20, H - 32, 220, 14), me.stamina, new Color(0.88f, 0.66f, 0.24f), "기력");
     }
 
     /// 1P~4P가 고른 용병. 옷 색 네모가 그 사람의 색이다.
     private void Roster(Game g, Merc me)
     {
         float y = 116f, rowH = 26f;
-        Fill(new Rect(12, y, 250, 34 + rowH * g.mercs.Count + 26), new Color(0, 0, 0, 0.5f));
-        GUI.Label(new Rect(22, y + 4, 240, 24), "<b>이번 원정의 용병</b>", small);
+        Frame(new Rect(12, y, 250, 34 + rowH * g.mercs.Count + 26));
+        GUI.Label(new Rect(22, y + 4, 240, 24), "<color=#ffd070><b>이번 원정의 용병</b></color>", small);
         y += 28f;
         foreach (var m in g.mercs.Values)
         {
@@ -144,7 +190,8 @@ public sealed class Hud : MonoBehaviour
 
     private void Bar(Rect r, float fill, Color c, string text)
     {
-        Fill(r, new Color(0, 0, 0, 0.6f));
+        Fill(new Rect(r.x - 1, r.y - 1, r.width + 2, r.height + 2), BorderC * 0.8f);
+        Fill(r, Color.Lerp(PanelC, Color.black, 0.35f));
         Fill(new Rect(r.x, r.y, r.width * Mathf.Clamp01(fill), r.height), c);
         GUI.Label(new Rect(r.xMax + 8, r.y - 5, 160, 22), text, small);
     }
@@ -159,8 +206,9 @@ public sealed class Hud : MonoBehaviour
             int i = Merc.BeltOrder[n];
             var r = new Rect(x0 + n * (size + gap), y, size, size);
             bool on = !both && me.selected == i;
-            Fill(r, on ? new Color(0.85f, 0.70f, 0.30f, 0.85f) : new Color(0, 0, 0, 0.6f));
-            Fill(new Rect(r.x + 3, r.y + 3, size - 6, size - 6), new Color(0.12f, 0.12f, 0.12f, 0.9f));
+            Fill(r, on ? TitleC : BorderC * 0.45f);
+            var inner = on ? Color.Lerp(PanelC, HeaderC, 0.45f) : PanelC; inner.a = 0.92f;
+            Fill(new Rect(r.x + 3, r.y + 3, size - 6, size - 6), inner);
             string text = i == 0 ? "횃불" : i == Merc.RodSlot ? "다우징\n로드" : "";
             if (i > 0 && i < Merc.Slots && g.loot.TryGetValue(me.slots[i], out var item))
                 text = item.Info.name + Wear(item.Info, item.durability, "\n") + PriceTag(me, item, "\n");
@@ -180,7 +228,7 @@ public sealed class Hud : MonoBehaviour
 
     private void Crosshair(Merc me)
     {
-        Fill(new Rect(W / 2 - 2, H / 2 - 2, 4, 4), new Color(1, 1, 1, 0.8f));
+        Fill(new Rect(W / 2 - 2, H / 2 - 2, 4, 4), new Color(TextC.r, TextC.g, TextC.b, 0.85f));
         string prompt = null;
         if (me.aimLoot)
         {
@@ -209,7 +257,7 @@ public sealed class Hud : MonoBehaviour
     {
         var cam = me.cam;
         if (!g.InDungeon)
-            foreach (var s in World.Stations) WorldText(cam, new Vector3(s.transform.position.x, 3.0f, s.transform.position.z), s.label, 30f, scale);
+            foreach (var s in World.Stations) WorldText(cam, s.labelAt, s.label, 30f, scale, true);
         else
         {
             int cargo = 0; float kg = World.Wagon.Load();
@@ -224,19 +272,27 @@ public sealed class Hud : MonoBehaviour
         }
     }
 
-    private void WorldText(Camera cam, Vector3 at, string text, float range, float scale)
+    /// plate면 마을 표지판처럼 자주색 판 위에 쓴다.
+    private void WorldText(Camera cam, Vector3 at, string text, float range, float scale, bool plate = false)
     {
         var p = cam.WorldToScreenPoint(at);
         if (p.z <= 0f || p.z > range) return;
+        if (plate)
+        {
+            float wide = center.CalcSize(new GUIContent(text)).x + 28f;
+            var r = new Rect(p.x / scale - wide / 2, (Screen.height - p.y) / scale - 15, wide, 30);
+            var back = PanelC; back.a = 0.88f; var edge = BorderC; edge.a = 0.9f;
+            Fill(new Rect(r.x - 1, r.y - 1, r.width + 2, r.height + 2), edge); Fill(r, back);
+            GUI.Label(r, text, center);
+            return;
+        }
         Shadowed(new Rect(p.x / scale - 100, (Screen.height - p.y) / scale - 14, 200, 28), text, center);
     }
 
     private void Paused(Game g)
     {
-        var box = new Rect(W / 2 - 230, H / 2 - 270, 460, 540);
-        Fill(box, new Color(0, 0, 0, 0.75f));
-        GUILayout.BeginArea(new Rect(box.x + 20, box.y + 16, box.width - 40, box.height - 32));
-        GUILayout.Label("잠시 멈춤", title);
+        var box = new Rect(W / 2 - 230, H / 2 - 260, 460, 520);
+        GUILayout.BeginArea(Window(box, "잠시 멈춤"));
         if (Net.Mode == NetMode.Host) GUILayout.Label("호스트 주소  " + LanAddress() + "  · UDP " + Net.Port, small);
         GUILayout.Space(10);
         if (GUILayout.Button("계속", button, GUILayout.Height(38))) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
@@ -244,11 +300,11 @@ public sealed class Hud : MonoBehaviour
         if (GUILayout.Button(Net.Mode == NetMode.Client ? "방 나가기" : "끝내고 메뉴로", button, GUILayout.Height(38))) g.EndSession(null);
         GUILayout.Space(14);
         GUILayout.Label("화면 밝기  " + Mathf.RoundToInt(Options.Brightness * 100) + "%", small);
-        float bright = GUILayout.HorizontalSlider(Options.Brightness, 0.6f, 1.8f);
+        float bright = GUILayout.HorizontalSlider(Options.Brightness, 0.6f, 1.8f, slider, thumb);
         if (!Mathf.Approximately(bright, Options.Brightness)) Options.Brightness = bright;
         GUILayout.Space(6);
         GUILayout.Label("소리 크기  " + Mathf.RoundToInt(Options.Volume * 100) + "%", small);
-        float loud = GUILayout.HorizontalSlider(Options.Volume, 0f, 1f);
+        float loud = GUILayout.HorizontalSlider(Options.Volume, 0f, 1f, slider, thumb);
         if (!Mathf.Approximately(loud, Options.Volume)) Options.Volume = loud;
         GUILayout.Space(14);
         GUILayout.Label("조작법", small);
@@ -276,13 +332,12 @@ public sealed class Hud : MonoBehaviour
         var l = g.ledger;
         float wide = Panel == Interactable.Shop ? 760f : 600f;
         var box = new Rect(W / 2 - wide / 2, 56, wide, 620);
-        Fill(box, new Color(0.05f, 0.05f, 0.06f, 0.92f));
-        GUILayout.BeginArea(new Rect(box.x + 24, box.y + 18, box.width - 48, box.height - 36));
+        string name = Panel == Interactable.Tavern ? "용병 모집소" : Panel == Interactable.Board ? "의뢰 게시판" : Panel == Interactable.Shop ? "장물 판매대" : "길드 창구";
+        GUILayout.BeginArea(Window(box, name));
         switch (Panel)
         {
             case Interactable.Tavern:
             {
-                GUILayout.Label("용병 모집소", title);
                 GUILayout.Label("각자 자기가 조종할 용병을 고른다. 종족마다 몸이 다르고, 별이 많을수록 튼튼하고 빠르다. 값은 출발할 때 금고에서 한 사람씩 따로 나간다.", small);
                 GUILayout.Space(8);
                 var mine = g.local;
@@ -296,7 +351,7 @@ public sealed class Hud : MonoBehaviour
                     {
                         var st = Ledger.Stars[k];
                         bool on = mine && mine.race == i && mine.star == k;
-                        string text = (on ? "<color=#ffd070>● " : "<color=#ffffff>") + Ledger.StarText(k) + "</color>  " + (st.cost == 0 ? "무료" : st.cost + "G") + "\n<size=13>체력 " + Ledger.MercHp(i, k) + "</size>";
+                        string text = (on ? "<color=#ffd070>● " : "<color=#ffe8ba>") + Ledger.StarText(k) + "</color>  " + (st.cost == 0 ? "무료" : st.cost + "G") + "\n<size=13>체력 " + Ledger.MercHp(i, k) + "</size>";
                         if (GUILayout.Button(text, button, GUILayout.Height(50))) g.Request(new Req(Req.Hire, i * 10 + k));
                     }
                     GUILayout.EndHorizontal();
@@ -308,7 +363,6 @@ public sealed class Hud : MonoBehaviour
 
             case Interactable.Board:
             {
-                GUILayout.Label("의뢰서 벽", title);
                 GUILayout.Label(l.Overdue ? "상납 기한이다. 길드 창구에서 상납해야 다음 의뢰를 받을 수 있다." : "의뢰를 고르고 출발한다. 상납까지 남은 원정 " + l.expeditionsLeft + "회.", small);
                 GUILayout.Space(10);
                 for (int i = 0; i < Ledger.Quests.Length; i++)
@@ -333,7 +387,6 @@ public sealed class Hud : MonoBehaviour
 
             case Interactable.Shop:
             {
-                GUILayout.Label("나의 상점", title);
                 GUILayout.Label("감정하면 기준가가 드러난다. 값을 정해 진열해 두면 다음 원정에서 돌아왔을 때 팔렸는지 정해진다. 기준가보다 싸게 부를수록 잘 팔리고, 비싸게 부를수록 안 팔린다. 급매는 기준가의 " + Ledger.QuickSellPct + "%를 바로 받는다.", small);
                 GUILayout.Space(8);
                 if (l.stock.Count == 0) GUILayout.Label("재고가 없다.", label);
@@ -371,7 +424,6 @@ public sealed class Hud : MonoBehaviour
             }
 
             case Interactable.Guild:
-                GUILayout.Label("길드 창구", title);
                 GUILayout.Label("원정 " + Ledger.ExpeditionsPerQuota + "회 안에 상납금을 내야 한다. 지금까지 " + l.tributes + "번 상납했다.", small);
                 GUILayout.Space(10);
                 GUILayout.Label("이번 상납금  <b>" + l.Quota + "G</b>   ·   금고 " + l.gold + "G", label);

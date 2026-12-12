@@ -497,6 +497,8 @@ public sealed class Merc : MonoBehaviour
     private void Lighting(bool dungeon)
     {
         Game.I.sun.enabled = !dungeon;
+        // 마을 모형의 하늘과 산은 아주 커서 던전 앞마당에서도 보인다. 던전에 있는 동안은 마을을 꺼 둔다.
+        if (World.Town && World.Town.gameObject.activeSelf == dungeon) World.Town.gameObject.SetActive(!dungeon);
         // 던전에서는 바닥·벽·천장의 밝기를 조금씩 달리해, 횃불 없이도 벽과 통로의 경계가 보이게 한다.
         var ambient = dungeon ? new Color(0.008f, 0.008f, 0.012f) + new Color(0.55f, 0.65f, 0.85f) * (DarkPower * adapt) : new Color(0.55f, 0.55f, 0.50f);
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;

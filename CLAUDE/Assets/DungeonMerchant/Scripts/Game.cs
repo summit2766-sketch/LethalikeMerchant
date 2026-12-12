@@ -63,8 +63,10 @@ public sealed class Game : MonoBehaviour
 
         var camGo = new GameObject("메뉴 카메라");
         menuCam = camGo.AddComponent<Camera>();
-        menuCam.clearFlags = CameraClearFlags.SolidColor; menuCam.backgroundColor = new Color(0.55f, 0.70f, 0.85f);
-        camGo.transform.SetPositionAndRotation(new Vector3(0, 7, -18), Quaternion.Euler(18, 0, 0));
+        menuCam.clearFlags = CameraClearFlags.SolidColor; menuCam.backgroundColor = new Color(0.16f, 0.11f, 0.20f);
+        menuCam.farClipPlane = 200f; menuCam.fieldOfView = 60f;
+        // 시작 메뉴 뒤로 마을 광장과 길드 본관이 보인다.
+        camGo.transform.SetPositionAndRotation(new Vector3(7.5f, 2.4f, -9f), Quaternion.Euler(-3, -32, 0));
         camGo.AddComponent<AudioListener>();
     }
 
@@ -99,6 +101,7 @@ public sealed class Game : MonoBehaviour
         Net.Stop();
         phase = Phase.Menu; menuNotice = reason; banner = "";
         Hud.Close();
+        if (World.Town) World.Town.gameObject.SetActive(true);
         menuCam.gameObject.SetActive(true);
         sun.enabled = true;
         RenderSettings.ambientLight = new Color(0.55f, 0.55f, 0.50f);
