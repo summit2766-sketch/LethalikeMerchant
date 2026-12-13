@@ -24,7 +24,7 @@ public static class World
     public static readonly List<Door> Doors = new List<Door>();
     public static readonly List<Chest> Chests = new List<Chest>();
     public static readonly List<Mine> Mines = new List<Mine>();
-    public struct Hide { public Bounds box; public Vector3 front; public int need; public Spot spot; public Door door; public bool low => need > 0; }   // need: 0 서서, 1 웅크려, 2 엎드려
+    public struct Hide { public Bounds box; public Vector3 front; public int need; public Spot spot; public Door door; public float minTall; public bool low => need > 0; }   // need: 0 서서, 1 웅크려, 2 엎드려, 3 키 작은 종족만 엎드려. minTall: 종족 키 배수가 이보다 작으면 못 숨는다
     public static readonly List<Hide> Hides = new List<Hide>();   // 은신처. low면 웅크려야 들어간다
     public static Wagon Wagon;
     public static int BuiltSeed;
@@ -134,6 +134,7 @@ public static class World
     private static GameObject Tilt(GameObject go, float x, float y, float z) { go.transform.rotation = Quaternion.Euler(x, y, z); return go; }
 
     public static Transform Town;
+    public static readonly List<Interactable> Recruits = new List<Interactable>();   // 마차 옆에 세워 둔 고를 수 있는 용병
 
     /// 마을 시설: 마을 모형에서 이 낱말이 이름에 든 물체에 E 기능을 단다. 부딪히는 범위가 있는 물체만 대상이다.
     private static readonly (string word, int kind, string label, string prompt)[] TownStations =
@@ -164,6 +165,28 @@ public static class World
                 use.kind = s.kind; use.label = s.label; use.prompt = s.prompt;
                 Stations.Add(use);
                 break;
+            }
+        }
+        // 고를 수 있는 용병을 원정 마차 옆(서쪽)에 마차와 나란히 한 줄로 세운다. 광장 쪽을 본다. 종족마다 남·여 순서다. E로 고르면 던전에서 그 몸이 된다.
+        Recruits.Clear();
+        var line = new Vector3(8.9f, 0f, -9.5f);
+        for (int i = 0; i < Ledger.Races.Length; i++)
+        {
+            var race = Ledger.Races[i];
+            if (!race.selectable) continue;
+            for (int f = 0; f < 2; f++)
+            {
+                var stand = new GameObject("용병 " + race.name + (f == 1 ? " 여" : " 남"));
+                stand.transform.SetParent(Town, false);
+                stand.transform.SetPositionAndRotation(line + Vector3.forward * 0.8f * Recruits.Count, Quaternion.Euler(0, -90, 0));
+                var style = Merc.StyleFor(race, -1, f == 1);
+                new Puppet(stand.transform, style);
+                var body = stand.AddComponent<CapsuleCollider>();
+                body.radius = 0.3f; body.height = Mathf.Max(0.7f, style.height); body.center = Vector3.up * body.height / 2;
+                var use = stand.AddComponent<Interactable>();
+                use.kind = Interactable.Recruit; use.id = i * 2 + f; use.label = race.name;
+                use.prompt = "E  " + race.name + (f == 1 ? " 여성" : " 남성") + "으로 정하기  ·  " + race.note;
+                Recruits.Add(use);
             }
         }
         // 성문 밖 길은 조금만 가면 바닥이 끝난다. 떨어지지 않게 문 바로 밖을 보이지 않는 벽으로 막는다.
@@ -288,12 +311,12 @@ public static class World
     // ───────── 은신처 ─────────
 
     /// 은신처 틈의 높이보다 몸이 낮으면 숨은 것이다. 키 작은 종족은 서서도 들어가는 곳이 있다.
-    public static int HideAt(Vector3 feet, float bodyHeight)
+    public static int HideAt(Vector3 feet, float bodyHeight, float tall = 1f)
     {
         int i = HideZone(feet);
         if (i < 0) return -1;
         var h = Hides[i];
-        return bodyHeight <= h.box.size.y + 0.02f && (!h.door || !h.door.open) ? i : -1;
+        return bodyHeight <= h.box.size.y + 0.02f && tall >= h.minTall && (!h.door || !h.door.open) ? i : -1;
     }
 
     public static int HideAt(Vector3 feet, bool crouched, bool prone = false)
@@ -311,10 +334,10 @@ public static class World
 
     private static readonly List<NavMeshBuildSource> noWalk = new List<NavMeshBuildSource>();   // 적이 들어가지 못하는 곳
 
-    private static void AddHide(Spot s, Vector3 center, Vector3 size, Vector3 front, int need, Door door = null)
+    private static void AddHide(Spot s, Vector3 center, Vector3 size, Vector3 front, int need, Door door = null, float minTall = 0f)
     {
         var q = Quaternion.Euler(0, s.yaw, 0); var e = q * size;
-        Hides.Add(new Hide { box = new Bounds(s.pos + q * center, new Vector3(Mathf.Abs(e.x), Mathf.Abs(e.y), Mathf.Abs(e.z))), front = s.pos + q * front, need = need, spot = s, door = door });
+        Hides.Add(new Hide { box = new Bounds(s.pos + q * center, new Vector3(Mathf.Abs(e.x), Mathf.Abs(e.y), Mathf.Abs(e.z))), front = s.pos + q * front, need = need, spot = s, door = door, minTall = minTall });
     }
 
     private static readonly Color Teal = new Color(0.55f, 0.95f, 0.9f);
@@ -323,8 +346,10 @@ public static class World
     private static void LeanTo(Spot s)
     {
         var wood = new Color(0.8f, 0.7f, 0.6f);
+        Begin();
         Skin(Place(s, new Vector3(0, 0.84f, 0.55f), new Vector3(2.0f, 0.08f, 1.1f), wood), TWood, wood);
         foreach (float x in new[] { -0.96f, 0.96f }) Skin(Place(s, new Vector3(x, 0.40f, 0.55f), new Vector3(0.08f, 0.80f, 1.1f), wood), TWood, wood);
+        Dress(s, "Q/Table_Large", new Vector3(0, 0.44f, 0.55f), new Vector3(2.0f, 0.88f, 1.1f));
         for (int i = 0; i < 5; i++)   // 앞을 가리는 천 조각. 사이로 밖이 보인다.
             Skin(Place(s, new Vector3(-0.74f + i * 0.37f, 0.56f - (i % 2) * 0.05f, 1.12f), new Vector3(0.27f, 0.44f + (i % 2) * 0.10f, 0.02f), Teal, false), TCloth, Teal);
         Place(s, new Vector3(0, 0.03f, 0.55f), new Vector3(1.7f, 0.06f, 0.9f), new Color(0.42f, 0.37f, 0.2f), false);   // 짚
@@ -350,13 +375,31 @@ public static class World
     private static void Loft(Spot s)
     {
         var wood = new Color(0.75f, 0.64f, 0.54f);
+        Begin();
         Skin(Place(s, new Vector3(-0.3f, 1.04f, 0.6f), new Vector3(1.6f, 0.12f, 1.2f), wood), TWood, wood);
         foreach (float x in new[] { -1.04f, 0.44f }) Skin(Place(s, new Vector3(x, 0.49f, 1.12f), new Vector3(0.12f, 0.98f, 0.12f), wood, false), TWood, wood);
-        Skin(Place(s, new Vector3(0.84f, 0.275f, 0.5f), new Vector3(0.66f, 0.55f, 0.7f), wood), TWood, wood * 0.9f);   // 디딤 궤짝
+        Dress(s, "Q/Workbench", new Vector3(-0.3f, 0.55f, 0.6f), new Vector3(1.6f, 1.10f, 1.2f));
+        Kit.Swap(Skin(Place(s, new Vector3(0.84f, 0.275f, 0.5f), new Vector3(0.66f, 0.55f, 0.7f), wood), TWood, wood * 0.9f), Kit.Has("Q/Crate_Wooden") ? "Q/Crate_Wooden" : "box_large");   // 디딤 궤짝
         for (int i = 0; i < 4; i++)
             Skin(Place(s, new Vector3(-0.9f + i * 0.4f, 0.76f - (i % 2) * 0.07f, 1.21f), new Vector3(0.3f, 0.44f + (i % 2) * 0.14f, 0.02f), Teal, false), TCloth, Teal);
         Place(s, new Vector3(-0.3f, 1.13f, 0.55f), new Vector3(1.3f, 0.06f, 0.9f), new Color(0.42f, 0.37f, 0.2f), false);   // 짚
-        AddHide(s, new Vector3(-0.3f, 1.7f, 0.6f), new Vector3(1.6f, 1.2f, 1.2f), new Vector3(-0.3f, 1.0f, 1.7f), 1);
+        AddHide(s, new Vector3(-0.3f, 1.7f, 0.6f), new Vector3(1.6f, 1.2f, 1.2f), new Vector3(-0.3f, 1.0f, 1.7f), 1);   // 드워프와 고블린은 점프가 낮아 궤짝에 오르지 못한다
+    }
+
+    /// 낮은 짐 받침. 밑의 틈이 아주 낮아서 드워프와 고블린만 엎드려 기어 들어간다.
+    private static void LowRack(Spot s, System.Random r)
+    {
+        var wood = new Color(0.62f, 0.5f, 0.4f);
+        Begin();
+        Skin(Place(s, new Vector3(0, 0.50f, 0.55f), new Vector3(1.9f, 0.08f, 1.1f), wood), TWood, wood);
+        foreach (float x in new[] { -0.91f, 0.91f }) Skin(Place(s, new Vector3(x, 0.23f, 0.55f), new Vector3(0.08f, 0.46f, 1.1f), wood), TWood, wood);
+        Dress(s, "Q/Bench", new Vector3(0, 0.27f, 0.55f), new Vector3(1.9f, 0.54f, 1.1f));
+        for (int i = 0; i < 5; i++)   // 앞을 가리는 짧은 천 조각
+            Skin(Place(s, new Vector3(-0.70f + i * 0.35f, 0.37f, 1.11f), new Vector3(0.25f, 0.18f + (i % 2) * 0.06f, 0.02f), Teal, false), TCloth, Teal);
+        // 위에는 짐이 얹혀 있다.
+        Kit.Swap(Place(s, new Vector3(-0.5f, 0.89f, 0.5f), Vector3.one * 0.7f, wood, false), Kit.Has("Q/Crate_Wooden") ? "Q/Crate_Wooden" : "box_small_decorated");
+        Kit.Swap(Place(s, new Vector3(0.35f, 0.84f, 0.45f), new Vector3(0.55f, 0.6f, 0.55f), wood, false), r.Next(2) == 0 ? (Kit.Has("Q/Barrel") ? "Q/Barrel" : "barrel_small") : "box_small");
+        AddHide(s, new Vector3(0, 0.22f, 0.55f), new Vector3(1.74f, 0.44f, 1.1f), new Vector3(0, 0.6f, 1.5f), 3);
     }
 
     /// 방을 서로 맞붙여 덩어리로 짓는다. 복도는 샛길 몇 줄뿐이고, 방 사이는 문이나 트인 벽으로 이어진다.
@@ -613,7 +656,7 @@ public static class World
             {
                 if (put >= 2) break;
                 if (!Free(s)) continue;
-                if (put == 0) { if (i % 3 == 0) LeanTo(s); else if (i % 3 == 1) Wardrobe(s); else Loft(s); } else Table(s);
+                if (put == 0) { if (i % 4 == 0) LeanTo(s); else if (i % 4 == 1) Wardrobe(s); else if (i % 4 == 2) Loft(s); else LowRack(s, r); } else Table(s);
                 Use(s); put++;
             }
             slots.AddRange(mine);
@@ -650,7 +693,7 @@ public static class World
             Place(s, new Vector3(0, 0.06f, 0.5f), new Vector3(1.3f, 0.12f, 0.8f), new Color(0.50f, 0.44f, 0.22f), false);   // 짚자리
             Nooks.Add(new Spot { pos = s.pos + q * new Vector3(0, 0, 0.5f), yaw = s.yaw });
         }
-        for (int i = 0; i < (rects.Count + 1) / 2 && Pop(out var s); i++) { int pick = r.Next(3); if (pick == 0) LeanTo(s); else if (pick == 1) Wardrobe(s); else Loft(s); }
+        for (int i = 0; i < (rects.Count + 1) / 2 && Pop(out var s); i++) { int pick = r.Next(4); if (pick == 0) LeanTo(s); else if (pick == 1) Wardrobe(s); else if (pick == 2) Loft(s); else LowRack(s, r); }
         // 남은 벽 자리를 가구로 채운다. 탁자·침대·수레 밑과 벽걸이 천 뒤는 숨을 수 있다.
         int left = 0; for (int i = next; i < slots.Count; i++) if (Free(slots[i])) left++;
         for (int i = left * Data.I("dungeon.furniture_fill_pct") / 100; i > 0 && Pop(out var s); i--)

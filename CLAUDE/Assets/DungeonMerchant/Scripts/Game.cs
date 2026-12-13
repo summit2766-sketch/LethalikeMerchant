@@ -407,9 +407,10 @@ public sealed class Game : MonoBehaviour
             {
                 case Req.Hire:
                 {
-                    int race = r.a / 10, star = r.a % 10;
-                    if (race < 0 || race >= Ledger.Races.Length || !Ledger.Races[race].selectable || star >= Ledger.Stars.Length) break;
-                    m.race = race; m.star = star;
+                    // 100의 자리는 여성 몸 여부다.
+                    bool female = r.a >= 100; int race = r.a % 100 / 10, star = r.a % 10;
+                    if (r.a < 0 || race < 0 || race >= Ledger.Races.Length || !Ledger.Races[race].selectable || star >= Ledger.Stars.Length) break;
+                    m.race = race; m.star = star; m.female = female;
                     ledger.notice = (m.Seat + 1) + "P: " + Ledger.Races[race].name + " " + Ledger.StarText(star) + " 용병을 골랐다. 출발할 때 " + Ledger.Stars[star].cost + "G를 낸다.";
                     break;
                 }
@@ -554,7 +555,7 @@ public sealed class Game : MonoBehaviour
             w.WriteValueSafe((short)m.slots[1]); w.WriteValueSafe((short)m.slots[2]); w.WriteValueSafe((short)m.slots[3]); w.WriteValueSafe((short)m.slots[4]);
             w.WriteValueSafe((short)m.twoHanded);
             w.WriteValueSafe(m.pushSerial); w.WriteValueSafe(m.push);
-            w.WriteValueSafe((sbyte)m.race); w.WriteValueSafe((byte)m.star);
+            w.WriteValueSafe((sbyte)m.race); w.WriteValueSafe((byte)(m.star | (m.female ? 0x80 : 0)));
         }
 
         w.WriteValueSafe((short)loot.Count);
@@ -616,7 +617,7 @@ public sealed class Game : MonoBehaviour
             r.ReadValueSafe(out byte pushSerial); r.ReadValueSafe(out Vector3 push);
             m.SetPush(pushSerial, push, !added);
             r.ReadValueSafe(out sbyte race); r.ReadValueSafe(out byte star);
-            m.race = race; m.star = star;
+            m.race = race; m.star = star & 0x7f; m.female = (star & 0x80) != 0;
         }
         goneMercs.Clear();
         foreach (var id in mercs.Keys) if (!seenMercs.Contains(id)) goneMercs.Add(id);

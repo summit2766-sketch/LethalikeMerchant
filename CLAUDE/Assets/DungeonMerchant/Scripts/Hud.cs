@@ -246,7 +246,8 @@ public sealed class Hud : MonoBehaviour
             {
                 var hide = World.Hides[zone];
                 float clear = hide.box.size.y + 0.02f;
-                string lack = hide.door && hide.door.open ? "옷장 문을 닫아야 숨는다 · E"
+                string lack = hide.need == 3 && Merc.ProneFor(me.Tall) > clear ? "틈이 너무 낮다 · 드워프와 고블린만 숨는다"
+                    : hide.door && hide.door.open ? "옷장 문을 닫아야 숨는다 · E"
                     : me.PoseHeight <= clear ? "횃불 빛이 새어 나간다 · 2~4번으로 횃불 넣기"
                     : Merc.CrouchHeight * me.Tall <= clear ? "웅크려야 숨는다 · C" : "엎드려야 숨는다 · Z";
                 Shadowed(new Rect(0, H - 150, W, 28), "<color=#ffb060>" + lack + "</color>", center);
@@ -279,7 +280,7 @@ public sealed class Hud : MonoBehaviour
 
     private void Paused(Game g)
     {
-        var box = new Rect(W / 2 - 230, H / 2 - 260, 460, 520);
+        var box = new Rect(W / 2 - 230, H / 2 - 280, 460, 560);
         GUILayout.BeginArea(Window(box, "잠시 멈춤"));
         if (Net.Mode == NetMode.Host) GUILayout.Label("호스트 주소  " + LanAddress() + "  · UDP " + Net.Port, small);
         GUILayout.Space(10);
@@ -294,6 +295,10 @@ public sealed class Hud : MonoBehaviour
         GUILayout.Label("소리 크기  " + Mathf.RoundToInt(Options.Volume * 100) + "%", small);
         float loud = GUILayout.HorizontalSlider(Options.Volume, 0f, 1f, slider, thumb);
         if (!Mathf.Approximately(loud, Options.Volume)) Options.Volume = loud;
+        GUILayout.Space(6);
+        GUILayout.Label("화면 흔들림  " + Mathf.RoundToInt(Options.Shake * 100) + "%", small);
+        float sway = GUILayout.HorizontalSlider(Options.Shake, 0f, 1.5f, slider, thumb);
+        if (!Mathf.Approximately(sway, Options.Shake)) Options.Shake = sway;
         GUILayout.Space(14);
         GUILayout.Label("조작법", small);
         GUILayout.Label("W A S D  이동      Shift  달리기      Space  점프\nC  웅크리기 (누르는 동안)      Z  엎드리기 / 일어나기\nE  줍기 · 열기 · 시설 쓰기\n1  횃불      2  다우징 로드 (장물로 가는 길을 가리킨다)\n3 4 5 6  장물 칸\n왼쪽 클릭  검 휘두르기      오른쪽 클릭  던지기      Q  내려놓기\nF  밀치기      Esc  이 메뉴", small);
@@ -326,7 +331,7 @@ public sealed class Hud : MonoBehaviour
         {
             case Interactable.Tavern:
             {
-                GUILayout.Label("각자 자기가 조종할 용병을 고른다. 종족마다 몸이 다르고, 별이 많을수록 튼튼하고 빠르다. 값은 출발할 때 금고에서 한 사람씩 따로 나간다.", small);
+                GUILayout.Label("각자 자기가 조종할 용병을 고른다. 종족마다 몸이 다르고, 별이 많을수록 튼튼하고 빠르다. 값은 출발할 때 금고에서 한 사람씩 따로 나간다. 원정 마차 옆에 선 용병을 E로 골라도 된다.", small);
                 GUILayout.Space(8);
                 var mine = g.local;
                 for (int i = 0; i < Ledger.Races.Length; i++)
@@ -340,10 +345,21 @@ public sealed class Hud : MonoBehaviour
                         var st = Ledger.Stars[k];
                         bool on = mine && mine.race == i && mine.star == k;
                         string text = (on ? "<color=#ffd070>● " : "<color=#ffe8ba>") + Ledger.StarText(k) + "</color>  " + (st.cost == 0 ? "무료" : st.cost + "G") + "\n<size=13>체력 " + Ledger.MercHp(i, k) + "</size>";
-                        if (GUILayout.Button(text, button, GUILayout.Height(50))) g.Request(new Req(Req.Hire, i * 10 + k));
+                        if (GUILayout.Button(text, button, GUILayout.Height(50))) g.Request(new Req(Req.Hire, i * 10 + k + (mine && mine.female ? 100 : 0)));
                     }
                     GUILayout.EndHorizontal();
                     GUILayout.Space(6);
+                }
+                if (mine)
+                {
+                    // 몸(남·여)은 겉모습만 다르다.
+                    int now = (mine.race < 0 ? Ledger.DefaultRace : mine.race) * 10 + (mine.race < 0 ? 0 : mine.star);
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label("몸", label, GUILayout.Width(40), GUILayout.Height(30));
+                    if (GUILayout.Button((mine.female ? "" : "<color=#ffd070>● </color>") + "남성", button, GUILayout.Height(30))) g.Request(new Req(Req.Hire, now));
+                    if (GUILayout.Button((mine.female ? "<color=#ffd070>● </color>" : "") + "여성", button, GUILayout.Height(30))) g.Request(new Req(Req.Hire, now + 100));
+                    GUILayout.EndHorizontal();
+                    GUILayout.Space(4);
                 }
                 GUILayout.Label("지금 고른 용병들의 출발 비용 합계 " + g.HireCost() + "G  ·  금고 " + l.gold + "G", small);
                 break;

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// 무료 3D 모형 묶음(KayKit Dungeon Remastered, CC0)을 불러다 놓는다. 모형은 Resources/Kit 에 있다.
+/// 이름이 "Q/"로 시작하면 Quaternius Fantasy Props MegaKit(CC0)의 가구다. Resources/Kit/Q 에 있고 재질마다 색판이 따로다.
 /// 겉모습만 맡는다. 부딪히는 범위, 길, 은신 판정은 원래 상자가 그대로 맡는다.
 public static class Kit
 {
@@ -55,7 +56,7 @@ public static class Kit
     {
         var model = Model(name);
         if (!model) return null;
-        var made = Object.Instantiate(model, Vector3.zero, Quaternion.Euler(0, 90 * quarter, 0));
+        var made = Object.Instantiate(model, Vector3.zero, Quaternion.Euler(0, 90 * quarter, 0) * model.transform.rotation);   // 모형 파일이 가진 세우는 회전은 그대로 둔다
         var paint = Paint("Kit/" + (sheets.TryGetValue(name, out var sheet) ? sheet : "dungeon_texture"), Color.white);
         made.name = name;
         bool any = false; var b = new Bounds();
@@ -66,7 +67,17 @@ public static class Kit
                 Object.DestroyImmediate(r.GetComponent<MeshFilter>()); Object.DestroyImmediate(r);
                 continue;
             }
-            r.sharedMaterial = paint;
+            if (name.StartsWith("Q/"))
+            {
+                var mats = r.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    string mn = mats[i] ? mats[i].name : "";
+                    mats[i] = Paint("Kit/Q/T_Trim_" + (mn.Contains("Metal") ? "Metal" : mn.Contains("Cloth") || mn.Contains("Banner") ? "Cloth" : "Furniture") + "_BaseColor", Color.white);
+                }
+                r.sharedMaterials = mats;
+            }
+            else r.sharedMaterial = paint;
             if (skip != null && r.name.Contains(skip)) continue;
             if (any) b.Encapsulate(r.bounds); else { b = r.bounds; any = true; }
         }

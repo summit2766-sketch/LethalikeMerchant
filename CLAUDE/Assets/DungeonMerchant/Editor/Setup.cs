@@ -161,6 +161,16 @@ public static class Setup
             if (i > 0 && Physics.CheckCapsule(p + Vector3.up * 0.5f, p + Vector3.up * 1.4f, 0.35f, World.SolidMask, QueryTriggerInteraction.Ignore)) { Fail("마을 출발 자리 " + i + "번이 막혀 있음"); return false; }
             if (!Physics.Raycast(p + Vector3.up, Vector3.down, 1.6f, World.SolidMask)) { Fail("마을 출발 자리 " + i + "번에 바닥이 없음"); return false; }
         }
+        // 마차 옆 용병 줄: 종족마다 남·여가 서 있고, 고르면 종족과 몸이 정해진다.
+        int pickable = 0; foreach (var race in Ledger.Races) if (race.selectable) pickable++;
+        if (World.Recruits.Count != pickable * 2) { Fail("마차 옆 용병 수가 다름: " + World.Recruits.Count); return false; }
+        foreach (var stand in World.Recruits)
+        {
+            if (!stand.GetComponentInChildren<SkinnedMeshRenderer>()) { Fail("용병 모형을 불러오지 못함: " + stand.name); return false; }
+            g.Request(new Req(Req.Hire, stand.id / 2 * 10 + stand.id % 2 * 100));
+            if (me.race != stand.id / 2 || me.female != (stand.id % 2 == 1) || me.star != 0) { Fail("마차 옆 용병 고르기가 반영되지 않음: " + stand.name); return false; }
+        }
+        me.race = -1; me.star = 0; me.female = false;   // 다음 점검을 위해 아무도 고르지 않은 상태로 되돌린다
         // 성문 밖은 바닥이 끝나므로 문 바로 밖이 막혀 있어야 한다.
         if (!Physics.Linecast(new Vector3(11, 1, -12), new Vector3(11, 1, -18), World.SolidMask, QueryTriggerInteraction.Ignore)) { Fail("성문 밖으로 나갈 수 있음"); return false; }
         if (CanDraw)
@@ -171,8 +181,15 @@ public static class Setup
                 ("shot_town", World.TownSpawn, -28f), ("shot_town_guild", new Vector3(-3, 0.76f, 14.5f), 0f), ("shot_town_board", new Vector3(-5, 0.76f, 18.5f), -100f),
                 ("shot_town_tavern", new Vector3(-8, 0, -6.5f), -90f), ("shot_town_store", new Vector3(-11, 0, 3.2f), 35f), ("shot_town_cart", new Vector3(-12.5f, 0, -0.8f), -90f),
                 ("shot_town_wagon", new Vector3(7, 0, -5), 125f), ("shot_town_gate", new Vector3(9, 0, -4), 170f),
+                ("shot_town_lineup", new Vector3(4.2f, -0.2f, -6.7f), 90f), ("shot_town_walk_a", new Vector3(4.2f, -0.5f, -3.4f), 100f), ("shot_town_walk_b", new Vector3(6.5f, -0.5f, -1.2f), 180f),
             };
-            foreach (var v in views) { cam.SetPositionAndRotation(v.at + Vector3.up * 1.6f, Quaternion.Euler(4, v.yaw, 0)); Shot(me.cam, v.name, 1280, 720); }
+            // 걷는 모습과 자리 색 완장을 그림으로 확인하려고 잠깐 세웠다가 치운다.
+            var walker = new GameObject("점검용 용병"); walker.transform.position = new Vector3(6.5f, 0, -3.8f); walker.transform.rotation = Quaternion.Euler(0, -90, 0);
+            var doll = new Puppet(walker.transform, Merc.StyleFor(Ledger.Races[Ledger.DefaultRace], 1, true));
+            doll.torchProp.SetActive(true);
+            for (int k = 0; k < 4; k++) doll.Animate(4.5f, 0.05f);
+                        foreach (var v in views) { cam.SetPositionAndRotation(v.at + Vector3.up * 1.6f, Quaternion.Euler(4, v.yaw, 0)); Shot(me.cam, v.name, 1280, 720); }
+            Object.Destroy(walker);
             cam.SetPositionAndRotation(was, rot);
         }
         return true;
@@ -204,7 +221,7 @@ public static class Setup
         log.Add("은신처 " + World.Hides.Count + "곳 (웅크려 들어가는 곳 " + lowHides + ")");
         if (World.Hides.Count < World.PatrolPoints.Count) { Fail("은신처가 방 수보다 적음"); return false; }
         foreach (var hd in World.Hides)
-            if (World.HideAt(hd.box.center - Vector3.up * (hd.box.extents.y - 0.05f), true, true) < 0 || (hd.low && World.HideAt(hd.box.center - Vector3.up * (hd.box.extents.y - 0.05f), false) >= 0))
+            if (World.HideAt(hd.box.center - Vector3.up * (hd.box.extents.y - 0.05f), hd.need == 3 ? Merc.ProneFor(0.5f) : Merc.ProneHeight) < 0 || (hd.need == 3 && World.HideAt(hd.box.center - Vector3.up * (hd.box.extents.y - 0.05f), Merc.ProneFor(1f)) >= 0) || (hd.low && World.HideAt(hd.box.center - Vector3.up * (hd.box.extents.y - 0.05f), false) >= 0))
             { Fail("은신처 판정이 맞지 않음"); return false; }
         if (blocked > 0)
         {
@@ -283,11 +300,11 @@ public static class Setup
                 if (CanDraw)
                 {
                     Shot(me.cam, "shot_room_b", 1280, 720);
-                    string[] names = { "shot_hide", "shot_closet", "shot_loft" };
-                    for (int n = 0; n < 3; n++)
+                    string[] names = { "shot_hide", "shot_closet", "shot_loft", "shot_lowrack" };
+                    for (int n = 0; n < names.Length; n++)
                     {
                         World.Hide hd = World.Hides[0];
-                        foreach (var h in World.Hides) if (n == 0 ? (!h.door && h.box.min.y < 1f) : n == 1 ? h.door : (!h.door && h.box.min.y > 1f)) { hd = h; break; }
+                        foreach (var h in World.Hides) if (n == 0 ? (!h.door && h.need == 2) : n == 1 ? h.door : n == 2 ? (!h.door && h.box.min.y > 1f) : h.need == 3) { hd = h; break; }
                         var q = Quaternion.Euler(0, hd.spot.yaw, 0);
                         if (hd.door && hd.door.open == false) hd.door.Set(true, hd.front);
                         me.cam.transform.SetPositionAndRotation(hd.spot.pos + q * new Vector3(1.1f, 1.6f, 3.0f), Quaternion.LookRotation(q * new Vector3(-1.1f, -0.5f, -2.4f)));
@@ -694,6 +711,7 @@ public static class Setup
                 if (hit.collider.transform.root != me.transform.root) names += hit.collider.name + "(높이 " + y + ", 층 " + hit.collider.gameObject.layer + ", 거리 " + hit.distance.ToString("F2") + ") ";
         return names == "" ? "없음" : names;
     }
+    private static int shortTry, raceWas, slideTry; private static Vector3 slideFrom;
     private static World.Hide closetHide, loftHide, benchHide; private static Monster hunter; private static int hpWas;
     private static Monster robber; private static Loot bait; private static Vector3 baitAt;
 
@@ -773,12 +791,25 @@ public static class Setup
                 loftHide = Pick(h => !h.door && h.need == 1, new Vector3(0.84f, 0, 1.9f), new Vector3(0.84f, 0, 1.3f));
                 {
                     var q = Quaternion.Euler(0, loftHide.spot.yaw, 0);
+                    // 먼저 키 작은 종족으로 뛰어 본다. 점프가 낮아서 궤짝에 오르지 못해야 한다.
+                    raceWas = me.race; shortTry = 0; me.race = System.Array.FindIndex(Ledger.Races, x => x.id == "race_dwarf");
                     me.Teleport(loftHide.spot.pos + q * new Vector3(0.84f, 0.1f, 1.9f)); me.selected = 1;
                     Merc.TestMove = q * Vector3.back; Merc.TestJump = true; peakY = 0f; frames = 0;
                 }
                 step++; break;
             case 9:
                 if (Wait(1.1)) return;
+                if (shortTry < 2)
+                {
+                    if (me.transform.position.y > 0.4f) { NetFail("키 작은 종족(" + Ledger.Races[me.race].name + ")이 궤짝에 뛰어오름 (높이 " + me.transform.position.y.ToString("F2") + ")"); return; }
+                    log.Add(Ledger.Races[me.race].name + "은 점프가 낮아 궤짝에 오르지 못함");
+                    shortTry++;
+                    me.race = shortTry < 2 ? System.Array.FindIndex(Ledger.Races, x => x.id == "race_goblin") : raceWas;
+                    var q = Quaternion.Euler(0, loftHide.spot.yaw, 0);
+                    me.Teleport(loftHide.spot.pos + q * new Vector3(0.84f, 0.1f, 1.9f)); me.selected = 1;
+                    Merc.TestMove = q * Vector3.back; Merc.TestJump = true; peakY = 0f; frames = 0;
+                    return;
+                }
                 if (me.transform.position.y < 0.4f) { NetFail("뛰어서 궤짝에 오르지 못함 (위치 " + (Quaternion.Inverse(Quaternion.Euler(0, loftHide.spot.yaw, 0)) * (me.transform.position - loftHide.spot.pos)).ToString("F2") + ", 살아 있음 " + me.alive + ", 점프 대기 " + Merc.TestJump + ", 엎드림 " + me.prone + ", 체력 " + me.hp + ", 최고 높이 " + peakY.ToString("F2") + ", 프레임 " + frames + ", 앞을 막은 것 " + Blocker(me, Merc.TestMove) + ")"); return; }
                 Merc.TestMove = Quaternion.Euler(0, loftHide.spot.yaw, 0) * Vector3.left; Merc.TestJump = true;
                 step++; break;
@@ -792,7 +823,7 @@ public static class Setup
                 step++; break;
             case 11:
                 if (Wait(0.6)) return;
-                if (!me.Hidden) { NetFail("선반 위에서 웅크렸는데 숨은 것으로 치지 않음 (위치 " + (Quaternion.Inverse(Quaternion.Euler(0, loftHide.spot.yaw, 0)) * (me.transform.position - loftHide.spot.pos)).ToString("F2") + ")"); return; }
+                if (!me.Hidden) { NetFail("선반 위에서 웅크렸는데 숨은 것으로 치지 않음 (횃불 " + me.torchLit + ", 살아 있음 " + me.alive + ", 종족 " + me.race + ", 자세 키 " + me.PoseHeight.ToString("F2") + ", 웅크림 " + me.crouch + ", 엎드림 " + me.prone + ", 위치 " + (Quaternion.Inverse(Quaternion.Euler(0, loftHide.spot.yaw, 0)) * (me.transform.position - loftHide.spot.pos)).ToString("F2") + ")"); return; }
                 log.Add("궤짝을 딛고 선반에 뛰어올라 웅크리니 은신됨");
                 Merc.ForceCrouch = false;
                 // 평상: 엎드려 기어 들어간다.
@@ -816,8 +847,22 @@ public static class Setup
                 step++; break;
             case 15:
                 if (Wait(0.5)) return;
-                if (!me.prone || !me.Hidden) { NetFail("평상 밑에서 일어서짐"); return; }
-                log.Add("엎드려 평상 밑으로 기어 들어가니 은신됨. 밑에서는 못 일어남");
+                if (slideTry == 0)
+                {
+                    if (!me.prone || !me.Hidden) { NetFail("평상 밑에서 일어서짐"); return; }
+                    log.Add("엎드려 평상 밑으로 기어 들어가니 은신됨. 밑에서는 못 일어남");
+                    // 슬라이딩: 달리다 앉으면 배를 깔고 미끄러진 뒤 엎드린 자세로 남는다.
+                    var q = Quaternion.Euler(0, benchHide.spot.yaw, 0);
+                    Merc.ForceProne = -1; me.Teleport(benchHide.spot.pos + q * new Vector3(0, 0.1f, 2.2f)); me.prone = false;
+                    slideFrom = me.transform.position; Merc.TestMove = q * Vector3.right; Merc.TestSlide = true; slideTry = 1;
+                    return;
+                }
+                Merc.TestMove = Vector3.zero;
+                {
+                    var went = me.transform.position - slideFrom; went.y = 0f;
+                    if (!me.prone || went.magnitude < 0.8f) { NetFail("슬라이딩이 되지 않음 (엎드림 " + me.prone + ", 간 거리 " + went.magnitude.ToString("F2") + ")"); return; }
+                    log.Add("슬라이딩으로 " + went.magnitude.ToString("F1") + "m 미끄러진 뒤 엎드린 자세가 됨");
+                }
                 // 고블린 도둑: 빈손인 사람은 내버려 두고, 떨어진 장물을 주워 달아나고, 밀치면 떨어뜨린다.
                 Merc.ForceProne = 0; Merc.ForceCrouch = true;
                 foreach (var f in g.monsters.Values) if (f.id != 97) f.thaw = false;

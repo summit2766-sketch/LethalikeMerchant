@@ -13,6 +13,7 @@ public sealed class Puppet
         public int weapon;                  // 0 없음, 1 단검, 2 몽둥이
         public float nose;                  // 코 길이
         public string model, blade;         // 모형 이름(Resources/Kit/Chars), 손에 든 무기 조각 이름
+        public string rig;                  // 뼈대 모형 이름(Resources/Rigs). 있으면 이것을 먼저 쓴다
         public Color tint;                  // 모형 전체에 입히는 색조. 안 정하면 원래 색
         public bool team;                   // 망토를 옷 색(cloth)으로 칠한다. 용병의 자리 색을 보이는 데 쓴다
     }
@@ -29,6 +30,81 @@ public sealed class Puppet
     private float phase, lie, raise; private int lastBeat;
     private Animation anim; private string playing;
     private static readonly Dictionary<string, float> tall = new Dictionary<string, float>();   // 모형의 원래 키
+    private Transform rig;   // 뼈대 모형의 뿌리. 동작은 뼈를 직접 돌려 만든다
+    private readonly Dictionary<string, Transform> bones = new Dictionary<string, Transform>();
+    private readonly Dictionary<string, Quaternion> rest = new Dictionary<string, Quaternion>();   // 팔 벌린 기준 자세에서 뼈가 향한 방향
+
+    /// 뼈대 모형으로 몸을 만든다. 팔을 벌린 기준 자세로 들어 있어서, 뼈를 돌려 팔을 내리고 걷게 한다.
+    private Transform BuildRig(Transform parent)
+    {
+        if (string.IsNullOrEmpty(s.rig)) return null;
+        var prefab = Resources.Load<GameObject>("Rigs/" + s.rig);
+        if (!prefab) return null;
+        var made = Object.Instantiate(prefab, Vector3.zero, Quaternion.identity);
+        var skin = made.GetComponentInChildren<SkinnedMeshRenderer>();
+        float full = skin ? skin.bounds.max.y : 0f;
+        if (full < 0.01f) { Kill(made); return null; }
+        skin.sharedMaterial = Kit.Paint("Rigs/" + s.rig + "_Albedo", Color.white);
+        skin.updateWhenOffscreen = true;   // 팔다리를 움직여도 화면 밖 판정이 어긋나지 않게
+        foreach (var t in made.GetComponentsInChildren<Transform>()) { bones[t.name] = t; rest[t.name] = t.rotation; }
+        if (s.team)
+        {
+            // 자리 색 완장: 누가 누구인지 알아보게 양 팔뚝에 두른다.
+            foreach (var side in new[] { "Left", "Right" })
+            {
+                if (!bones.TryGetValue(side + "UpperArm", out var arm) || !bones.TryGetValue(side + "LowerArm", out var fore)) continue;
+                var band = Part(null, Vector3.zero, new Vector3(0.05f, 0.085f, 0.085f) * full, s.cloth);
+                band.transform.position = Vector3.Lerp(arm.position, fore.position, 0.55f);
+                band.transform.SetParent(arm, true);
+            }
+        }
+        var body0 = Pivot(parent, "몸", Vector3.zero);
+        float k = s.height / full;
+        float stocky = Mathf.Clamp(Mathf.Sqrt((s.bulk / 0.55f) / (s.height / 1.78f)), 0.8f, 1.5f);
+        made.transform.SetParent(body0, false);
+        made.transform.localScale = Vector3.Scale(made.transform.localScale, new Vector3(k * stocky, k, k * stocky));
+        rig = made.transform;
+        torchProp = Kit.Put(null, "torch", Vector3.zero, new Vector3(0.2f, 0.42f, 0.2f) * (s.height / 1.78f), Quaternion.identity, Kit.Fit.Middle);
+        if (!torchProp) torchProp = new GameObject("횃불");
+        if (bones.TryGetValue("LeftHand", out var hand)) { torchProp.transform.SetPositionAndRotation(hand.position, parent.rotation); torchProp.transform.SetParent(hand, true); }
+        else torchProp.transform.SetParent(body0, false);
+        torchProp.SetActive(false);
+        return body0;
+    }
+
+    /// 뼈 하나를 몸 기준 방향으로 돌린다. turn은 몸의 오른쪽(X)·위(Y)·앞(Z) 축으로 잰 회전이다. 부모 뼈부터 차례로 불러야 한다.
+    private void Turn(string name, Quaternion turn)
+    {
+        if (bones.TryGetValue(name, out var t)) t.rotation = rig.rotation * turn * rest[name];
+    }
+
+    private void AnimateRig(float move, float run, float sin, float stamp, float dt, bool crouch, bool windup, bool dead)
+    {
+        float h = s.height;
+        lie = Mathf.MoveTowards(lie, dead ? 1f : 0f, dt * 3.5f);
+        raise = Mathf.MoveTowards(raise, windup ? 1f : 0f, dt * (windup ? 5f : 9f));
+        if (dead) move = 0f;
+        root.localRotation = Quaternion.Euler(-88f * lie, 0, 0);
+        root.localPosition = Vector3.up * (0.12f * lie);
+        root.localScale = new Vector3(1, crouch ? 0.62f : 1f, 1);
+        rig.localPosition = Vector3.up * (stamp * Mathf.Lerp(0.02f, 0.05f, run) * h * move);
+
+        // X축으로 양수면 아래로 늘어진 팔다리가 뒤로 간다.
+        float swing = sin * Mathf.Lerp(24f, 46f, run) * move, lean = Mathf.Lerp(2f, 12f, run) * move;
+        Quaternion X(float deg) => Quaternion.AngleAxis(deg, Vector3.right);
+        Turn("Spine", X(lean)); Turn("Chest", X(lean)); Turn("UpperChest", X(lean)); Turn("Neck", X(lean * 0.3f)); Turn("Head", Quaternion.identity);
+        Turn("LeftUpperLeg", X(-swing)); Turn("LeftLowerLeg", X(-swing + Mathf.Max(0f, -swing) * 1.1f + 4f * move));
+        Turn("RightUpperLeg", X(swing)); Turn("RightLowerLeg", X(swing + Mathf.Max(0f, swing) * 1.1f + 4f * move));
+        Turn("LeftFoot", Quaternion.identity); Turn("RightFoot", Quaternion.identity);
+        // 팔은 벌린 자세에서 옆구리로 내린 뒤, 다리와 엇갈리게 흔든다. 횃불을 든 왼팔은 앞으로 든다.
+        const float hang = 76f;
+        bool torch = torchProp && torchProp.activeSelf;
+        float armL = torch ? -62f : swing * 0.8f, armR = Mathf.Lerp(-swing * 0.8f, -150f, raise), elbow = 10f + 22f * run * move;
+        var downL = Quaternion.AngleAxis(hang, Vector3.forward); var downR = Quaternion.AngleAxis(-hang, Vector3.forward);
+        Turn("LeftShoulder", Quaternion.identity); Turn("RightShoulder", Quaternion.identity);
+        Turn("LeftUpperArm", X(armL) * downL); Turn("LeftLowerArm", X(armL - (torch ? 35f : elbow)) * downL); Turn("LeftHand", X(armL - (torch ? 35f : elbow)) * downL);
+        Turn("RightUpperArm", X(armR) * downR); Turn("RightLowerArm", X(armR - elbow) * downR); Turn("RightHand", X(armR - elbow) * downR);
+    }
 
     /// 모형으로 몸을 만든다. 모형이나 동작이 없으면 false를 돌려주고, 그때는 상자 몸으로 만든다.
     private Transform BuildModel(Transform parent)
@@ -100,6 +176,8 @@ public sealed class Puppet
         s = style;
         float h = s.height, w = s.bulk, leg = 0.42f * h, body = 0.34f * h, face = 0.24f * h;
         var dark = s.cloth * 0.6f; dark.a = 1f;
+        root = BuildRig(parent);
+        if (root) { AnimateRig(0f, 0f, 0f, 0f, 0f, false, false, false); return; }
         root = BuildModel(parent);
         if (root) return;
         root = Pivot(parent, "몸", Vector3.zero);
@@ -164,6 +242,7 @@ public sealed class Puppet
         float sin = Mathf.Sin(phase), stamp = Mathf.Abs(sin);
         int beat = Mathf.FloorToInt(phase / Mathf.PI);
         Stepped = beat != lastBeat && move > 0.3f && !dead; lastBeat = beat;
+        if (rig) { AnimateRig(move, run, sin, stamp, dt, crouch, windup, dead); return; }
         if (anim)
         {
             // 모형 몸: 준비된 동작을 골라 튼다.

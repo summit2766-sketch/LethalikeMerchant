@@ -18,11 +18,15 @@ player.prone_speed_mps,0.9,엎드려 기는 속도
 player.stand_height_m,1.8,선 키
 player.crouch_height_m,1.1,웅크린 키
 player.prone_height_m,0.5,엎드린 키
+player.prone_min_height_m,0.3,키 작은 종족이 엎드렸을 때의 가장 낮은 키
+player.slide_sec,0.7,달리다 앉았을 때 미끄러지는 시간
+player.slide_speed_mult,1.15,미끄러지기 시작할 때의 속도 (달리는 속도의 배수). 끝날 때는 기는 속도가 된다
 player.jump_speed_mps,4.8,뛰어오르는 속도 (4.8이면 0.8m쯤 뛴다)
 player.gravity_mps2,14,떨어지는 가속도
 player.reach_m,2.6,손이 닿는 거리
 player.shove_cooldown_sec,1,밀치기를 다시 쓸 수 있을 때까지
-player.bob_mult,0.7,걷고 뛸 때 화면 흔들림 세기
+player.bob_mult,0.4,걷고 뛸 때 화면 흔들림 세기
+player.jolt_deg,2.5,맞거나 함정이 터질 때 화면이 떨리는 최대 각도
 player.stamina_recover_per_sec,0.22,쉬는 동안 1초에 차는 기력 (전체가 1)
 player.stamina_recover_delay_sec,1,달리기를 멈춘 뒤 기력이 차기 시작할 때까지
 player.carry_slow_kg,35,이 무게를 들면 속도가 절반이 된다
@@ -67,6 +71,13 @@ monster.wake_torch_m,6.5,잠든 적이 횃불 빛에 깨는 거리
 monster.wake_walk_m,3,잠든 적이 걷는 소리에 깨는 거리
 monster.wake_sprint_m,8,잠든 적이 뛰는 소리에 깨는 거리
 monster.hide_bump_m,0.8,은신처 입구에 이만큼 붙으면 숨은 사람을 알아챈다
+monster.notice_stand_sec,1,서 있는 사람이 눈에 띈 채로 이만큼 지나야 적이 알아챈다
+monster.notice_crouch_sec,2.5,웅크린 사람을 알아채는 데 걸리는 시간
+monster.notice_prone_sec,5,엎드린 사람을 알아채는 데 걸리는 시간
+monster.view_crouch_mult,0.8,웅크린 사람에게는 적의 시야각이 이 배수로 좁아진다
+monster.view_prone_mult,0.4,엎드린 사람에게는 적의 시야각이 이 배수로 좁아진다
+monster.near_stand_m,3.5,서 있는 사람이 이 거리 안에 있으면 등 뒤에 있어도 알아챈다
+monster.near_low_m,2,웅크리거나 엎드린 사람이 이 거리 안에 있으면 등 뒤에 있어도 알아챈다
 monster.stall_sec,5,쫓기만 하고 이만큼 못 때리면 포기한다
 monster.shun_sec,8,포기한 뒤 그 사람을 못 본 척하는 시간
 # 함정

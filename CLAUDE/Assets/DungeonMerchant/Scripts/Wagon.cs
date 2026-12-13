@@ -77,7 +77,7 @@ public sealed class Wagon : MonoBehaviour
 /// E로 쓰는 시설과 장치.
 public sealed class Interactable : MonoBehaviour
 {
-    public const int Tavern = 0, Board = 1, Shop = 2, Guild = 3, Lever = 10, DoorKind = 11, ChestKind = 12;
+    public const int Tavern = 0, Board = 1, Shop = 2, Guild = 3, Recruit = 4, Lever = 10, DoorKind = 11, ChestKind = 12;   // Recruit: 마차 옆에 선 용병. id는 종족*2 + 여성(1)
     public int kind, id;   // kind가 음수면 더는 쓸 수 없는 것
     public string label, prompt;
 }

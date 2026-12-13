@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -103,6 +104,10 @@ public sealed class Monster : MonoBehaviour
     public static readonly float StallSeconds = Data.F("monster.stall_sec"), ShunSeconds = Data.F("monster.shun_sec");   // 이만큼 못 때리고 서 있으면 포기하고, 그 뒤 한동안은 그 사람을 못 본 척한다
     private float stall, shunUntil; private Merc shun;
     private Merc sawWho, caught; private float sawTime, caughtUntil;
+    // 자세가 낮을수록 늦게 알아채고, 시야각이 좁아지고, 등 뒤에서 들키는 거리가 짧아진다.
+    public static readonly float NoticeStand = Data.F("monster.notice_stand_sec"), NoticeCrouch = Data.F("monster.notice_crouch_sec"), NoticeProne = Data.F("monster.notice_prone_sec"),
+        ViewCrouch = Data.F("monster.view_crouch_mult"), ViewProne = Data.F("monster.view_prone_mult"), NearStand = Data.F("monster.near_stand_m"), NearLow = Data.F("monster.near_low_m");
+    private readonly Dictionary<Merc, float> notice = new Dictionary<Merc, float>();   // 눈에 띈 채로 지난 시간
 
     private bool Sees(Merc m, float range, bool anyAngle, out float dist)
     {
@@ -121,7 +126,8 @@ public sealed class Monster : MonoBehaviour
             if (flat.magnitude < 2.2f) m.ExposeHide(transform.position);   // 옷장이면 문을 열어젖힌다
             return true;
         }
-        if (!anyAngle && Vector3.Angle(transform.forward, to) > ViewHalfAngle) return false;
+        bool low = m.crouch || m.prone;
+        if (!anyAngle && dist > (low ? NearLow : NearStand) && Vector3.Angle(transform.forward, to) > ViewHalfAngle * (m.prone ? ViewProne : m.crouch ? ViewCrouch : 1f)) return false;
         if (Physics.Linecast(eye, m.Chest, World.SolidMask, QueryTriggerInteraction.Ignore)) return false;
         sawWho = m; sawTime = Time.time;
         return true;
@@ -310,7 +316,16 @@ public sealed class Monster : MonoBehaviour
         {
             if (!m.alive || (m == shun && Time.time < shunUntil) || !Wants(m)) continue;
             float range = Hunting ? SeeChasing : m.torchLit ? SeeTorch : m.crouch || m.prone ? SeeCrouched : SeeDark;
-            if (Sees(m, range, Hunting, out float d) && d < seenDist) { seen = m; seenDist = d; }
+            notice.TryGetValue(m, out float sure);
+            if (!Sees(m, range, Hunting, out float d)) { if (sure > 0f) notice[m] = Mathf.Max(0f, sure - dt); continue; }
+            // 쫓는 중이거나 숨은 곳을 들킨 것이면 바로, 아니면 자세에 따라 뜸을 들인 뒤에 알아챈다.
+            if (!Hunting && !m.Hidden)
+            {
+                notice[m] = sure += dt;
+                if (sure < (m.prone ? NoticeProne : m.crouch ? NoticeCrouch : NoticeStand)) continue;
+            }
+            notice[m] = 0f;
+            if (d < seenDist) { seen = m; seenDist = d; }
         }
         if (seen)
         {
