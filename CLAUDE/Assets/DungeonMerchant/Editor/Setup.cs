@@ -149,7 +149,7 @@ public static class Setup
     /// 새 마을: 시설이 다 붙었는지, 출발 자리가 비어 있고 바닥이 있는지 본다. 그림도 남긴다.
     private static bool TownCheck(Game g, Merc me)
     {
-        string names = ""; foreach (var s in World.Stations) names += s.label + s.labelAt.ToString("F1") + " ";
+        string names = ""; foreach (var s in World.Stations) names += s.label + " ";
         log.Add("마을 시설 " + World.Stations.Count + "곳: " + names);
         if (World.Stations.Count != 7) { Fail("마을 시설 수가 다름"); return false; }
         foreach (int kind in new[] { Interactable.Tavern, Interactable.Board, Interactable.Shop, Interactable.Guild })

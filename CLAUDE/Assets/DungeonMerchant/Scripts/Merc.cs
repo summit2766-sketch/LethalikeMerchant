@@ -58,7 +58,7 @@ public sealed class Merc : MonoBehaviour
     public Vector3 netPos;
 
     public Camera cam;
-    public Loot aimLoot; public Interactable aimThing;
+    public Loot aimLoot; public Interactable aimThing; public bool aimWagon;
     private CharacterController cc; private Light torch; private GameObject torchProp, torchFire, corpse, dust, rod; private Puppet puppet;
     private float fall, launch, sinceSprint, adapt, bobPhase, bobAmount, pace, landDip, torchSeed, shake, shoveWait, pushTime = -9f, deadTime;
     private bool exhausted, wasGrounded = true; private int lastBeat;
@@ -402,13 +402,14 @@ public sealed class Merc : MonoBehaviour
 
     private void Aim(bool control)
     {
-        aimLoot = null; aimThing = null;
+        aimLoot = null; aimThing = null; aimWagon = false;
         if (!control) return;
         const int mask = World.SolidMask | (1 << Loot.Layer) | (1 << Monster.Layer);
         var ray = new Ray(cam.transform.position, cam.transform.forward);
         if (!Physics.SphereCast(ray, 0.1f, out var hit, Reach, mask, QueryTriggerInteraction.Ignore) &&
             !Physics.Raycast(ray, out hit, Reach, mask, QueryTriggerInteraction.Ignore)) return;
         aimLoot = hit.collider.GetComponent<Loot>();
+        aimWagon = hit.collider.GetComponentInParent<Wagon>();
         if (!aimLoot) aimThing = hit.collider.GetComponent<Interactable>();
         if (aimThing && aimThing.kind < 0) aimThing = null;
     }

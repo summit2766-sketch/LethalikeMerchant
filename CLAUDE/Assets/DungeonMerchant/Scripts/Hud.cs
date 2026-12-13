@@ -237,6 +237,7 @@ public sealed class Hud : MonoBehaviour
         }
         else if (me.aimThing) prompt = me.aimThing.prompt;
         if (prompt != null) Shadowed(new Rect(0, H / 2 + 26, W, 28), prompt, center);
+        if (Game.I.InDungeon && (me.aimWagon || World.Wagon.Contains(me.transform.position))) Shadowed(new Rect(0, H / 2 + 54, W, 28), WagonLoad(Game.I), center);
         if (me.Hidden) Shadowed(new Rect(0, H - 150, W, 28), "<color=#7fe0d0>은신 중</color>", center);
         else if (me.alive && Game.I.InDungeon)
         {
@@ -253,40 +254,27 @@ public sealed class Hud : MonoBehaviour
         }
     }
 
+    /// 늘 떠 있는 이름표는 없다. 시설과 물건의 이름은 조준했을 때 조준점 아래에만 뜬다. 적의 낌새 표시만 머리 위에 띄운다.
     private void WorldLabels(Game g, Merc me, float scale)
     {
+        if (!g.InDungeon) return;
         var cam = me.cam;
-        if (!g.InDungeon)
-            foreach (var s in World.Stations) WorldText(cam, s.labelAt, s.label, 30f, scale, true);
-        else
+        foreach (var f in g.monsters.Values)
         {
-            int cargo = 0; float kg = World.Wagon.Load();
-            foreach (var item in g.loot.Values) if (item.state == Loot.St.World && World.Wagon.Contains(item.transform.position)) cargo++;
-            string load = kg > Wagon.Capacity + 0.01f ? "<color=#ff8060>" + kg.ToString("0.#") + " / " + Wagon.Capacity + "kg 초과</color>" : kg.ToString("0.#") + " / " + Wagon.Capacity + "kg";
-            WorldText(cam, World.WagonPos + Vector3.up * 2.6f, "짐마차 · " + cargo + "점 · " + load, 25f, scale);
-            foreach (var f in g.monsters.Values)
-            {
-                string mark = f.state == Monster.S.Investigate ? "?" : f.state >= Monster.S.Chase && f.state <= Monster.S.Recover ? "!" : null;
-                if (mark != null && !Physics.Linecast(cam.transform.position, f.Head, World.SolidMask)) WorldText(cam, f.Head, mark, 30f, scale);
-            }
+            string mark = f.state == Monster.S.Investigate ? "?" : f.state >= Monster.S.Chase && f.state <= Monster.S.Recover ? "!" : null;
+            if (mark == null || Physics.Linecast(cam.transform.position, f.Head, World.SolidMask)) continue;
+            var p = cam.WorldToScreenPoint(f.Head);
+            if (p.z > 0f && p.z <= 30f) Shadowed(new Rect(p.x / scale - 100, (Screen.height - p.y) / scale - 14, 200, 28), mark, center);
         }
     }
 
-    /// plate면 마을 표지판처럼 자주색 판 위에 쓴다.
-    private void WorldText(Camera cam, Vector3 at, string text, float range, float scale, bool plate = false)
+    /// 짐마차에 실린 양. 짐마차를 조준하거나 짐칸에 올라섰을 때만 보인다.
+    private string WagonLoad(Game g)
     {
-        var p = cam.WorldToScreenPoint(at);
-        if (p.z <= 0f || p.z > range) return;
-        if (plate)
-        {
-            float wide = center.CalcSize(new GUIContent(text)).x + 28f;
-            var r = new Rect(p.x / scale - wide / 2, (Screen.height - p.y) / scale - 15, wide, 30);
-            var back = PanelC; back.a = 0.88f; var edge = BorderC; edge.a = 0.9f;
-            Fill(new Rect(r.x - 1, r.y - 1, r.width + 2, r.height + 2), edge); Fill(r, back);
-            GUI.Label(r, text, center);
-            return;
-        }
-        Shadowed(new Rect(p.x / scale - 100, (Screen.height - p.y) / scale - 14, 200, 28), text, center);
+        int cargo = 0; float kg = World.Wagon.Load();
+        foreach (var item in g.loot.Values) if (item.state == Loot.St.World && World.Wagon.Contains(item.transform.position)) cargo++;
+        string load = kg > Wagon.Capacity + 0.01f ? "<color=#ff8060>" + kg.ToString("0.#") + " / " + Wagon.Capacity + "kg 초과</color>" : kg.ToString("0.#") + " / " + Wagon.Capacity + "kg";
+        return "짐마차 · " + cargo + "점 · " + load;
     }
 
     private void Paused(Game g)

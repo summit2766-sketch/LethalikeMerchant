@@ -154,7 +154,6 @@ public static class World
         if (!prefab) { Debug.LogError("마을 모형(Resources/Village)이 없다. 메뉴 Dungeon Merchant/마을 모형 다시 만들기를 실행한다."); Town = new GameObject("마을").transform; return; }
         Town = Object.Instantiate(prefab).transform;
         Town.name = "마을";
-        Physics.SyncTransforms();
         foreach (var body in Town.GetComponentsInChildren<Collider>())
         {
             if (body.GetComponent<Interactable>()) continue;
@@ -163,9 +162,6 @@ public static class World
                 if (!body.name.Contains(s.word)) continue;
                 var use = body.gameObject.AddComponent<Interactable>();
                 use.kind = s.kind; use.label = s.label; use.prompt = s.prompt;
-                var box = body.bounds;
-                foreach (var more in body.GetComponents<Collider>()) box.Encapsulate(more.bounds);
-                use.labelAt = new Vector3(box.center.x, box.max.y + 0.5f, box.center.z);
                 Stations.Add(use);
                 break;
             }
